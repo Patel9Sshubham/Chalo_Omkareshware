@@ -36,7 +36,7 @@ export function AdminAuthProvider({ children }) {
     setUser(null);
   };
 
-  return <AdminAuthContext.Provider value={{ user, loading, login, logout }}>{children}</AdminAuthContext.Provider>;
+  return <AdminAuthContext.Provider value={{ user, loading, login, logout, setUser }}>{children}</AdminAuthContext.Provider>;
 }
 
 export function useAdminAuth() {

@@ -42,9 +42,12 @@ export async function uploadImage(req, res) {
   const finalName = `${safeName}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
   await mkdir(uploadsDir, { recursive: true });
   await writeFile(path.join(uploadsDir, finalName), Buffer.from(base64Data, "base64"));
+  const publicBase = (process.env.PUBLIC_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
+  const publicUrl = `/uploads/${finalName}`;
 
   res.status(201).json({
-    url: `/uploads/${finalName}`,
+    url: publicUrl,
+    absoluteUrl: `${publicBase}${publicUrl}`,
     fileName: finalName,
     mimeType
   });

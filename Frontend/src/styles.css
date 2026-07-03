@@ -717,6 +717,226 @@ select {
   padding: 1.5rem;
 }
 
+.parikrama-hero {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.parikrama-hero-copy,
+.parikrama-status-card {
+  padding: 1.5rem;
+  border-radius: 28px;
+}
+
+.parikrama-hero-copy h1 {
+  margin: 0.75rem 0 0.75rem;
+  font-size: clamp(2.3rem, 5vw, 4.4rem);
+  line-height: 1;
+}
+
+.parikrama-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.parikrama-meta article {
+  padding: 1rem;
+  border-radius: 18px;
+  background: rgba(15, 23, 42, 0.03);
+  border: 1px solid var(--border);
+}
+
+.parikrama-meta strong {
+  display: block;
+  font-size: 1.4rem;
+}
+
+.parikrama-meta span {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.parikrama-status-card {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.parikrama-status-card h3 {
+  margin: 0;
+  font-size: 1.7rem;
+}
+
+.parikrama-status-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.parikrama-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.toggle-chip {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.7rem 0.95rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.toggle-chip.active {
+  background: linear-gradient(135deg, var(--orange), #ef4444);
+  color: white;
+  border-color: transparent;
+}
+
+.route-progress {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.route-progress-bar {
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.route-progress-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--orange), var(--blue));
+}
+
+.certificate-callout,
+.certificate-card {
+  display: grid;
+  gap: 0.9rem;
+  padding: 1rem;
+  border-radius: 20px;
+  background: rgba(248, 250, 252, 0.94);
+  border: 1px solid var(--border);
+}
+
+.parikrama-map-shell {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.parikrama-map {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 28px;
+  border: 1px solid var(--border);
+  background: #0f172a;
+  box-shadow: var(--shadow);
+}
+
+.parikrama-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem 1.2rem;
+  color: var(--muted);
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  margin-right: 0.35rem;
+}
+
+.legend-dot.blue {
+  background: #3b82f6;
+}
+
+.legend-dot.green {
+  background: #16a34a;
+}
+
+.legend-dot.orange {
+  background: #f97316;
+}
+
+.parikrama-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.parikrama-card {
+  padding: 1.25rem;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 0.85rem;
+}
+
+.parikrama-card.active {
+  outline: 2px solid rgba(37, 99, 235, 0.18);
+}
+
+.parikrama-card.visited {
+  border-color: rgba(22, 163, 74, 0.24);
+}
+
+.parikrama-card-head,
+.parikrama-card-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.stamp-chip {
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.stamp-chip.collected {
+  background: rgba(22, 163, 74, 0.15);
+  color: #166534;
+}
+
+.stamp-chip.open {
+  background: rgba(249, 115, 22, 0.12);
+  color: var(--orange);
+}
+
+.stamp-chip.locked {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--muted);
+}
+
+.parikrama-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.parikrama-card-actions > * {
+  flex: 1 1 160px;
+  justify-content: center;
+}
+
+.parikrama-service-grid {
+  align-items: stretch;
+}
+
 .booking-form,
 .dashboard-form {
   display: grid;
@@ -1180,6 +1400,10 @@ select {
     grid-template-columns: 1fr 1fr;
   }
 
+  .parikrama-hero {
+    grid-template-columns: 1fr;
+  }
+
   .desktop-nav {
     display: none;
   }
@@ -1249,5 +1473,17 @@ select {
 
   .listing-filters {
     grid-template-columns: 1fr;
+  }
+
+  .parikrama-meta {
+    grid-template-columns: 1fr;
+  }
+
+  .parikrama-card-actions {
+    flex-direction: column;
+  }
+
+  .parikrama-card-actions > * {
+    width: 100%;
   }
 }

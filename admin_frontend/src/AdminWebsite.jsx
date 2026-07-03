@@ -10,10 +10,69 @@ const MEDIA_ORIGIN =
 function resolveMediaSrc(src = "") {
   if (!src) return "";
   if (/^(https?:|data:|blob:)/i.test(src)) return src;
-  if (src.startsWith("/uploads/") || src.startsWith("/images/")) {
+  if (src.startsWith("/uploads/")) {
     return `${MEDIA_ORIGIN}${src}`;
   }
   return src;
+}
+
+function pickBestMediaSrc(values = []) {
+  const normalized = values.flat().map((value) => resolveMediaSrc(value)).filter(Boolean);
+  const usable = normalized.filter((value) => /\/uploads\//i.test(value) || /^(https?:|data:|blob:)/i.test(value));
+  return usable[0] || "";
+}
+
+function getApiErrorMessage(error, fallback) {
+  const data = error?.response?.data;
+  if (typeof data === "string" && data.trim()) {
+    return data;
+  }
+  if (data?.message) {
+    return data.message;
+  }
+  return error?.message || fallback;
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Unable to read file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadImageToServer(file, prefix) {
+  const dataUrl = await readFileAsDataUrl(file);
+  const { data } = await api.post("/admin/uploads/image", {
+    dataUrl,
+    filename: `${prefix}-${file.name || "image"}`
+  });
+  return data.absoluteUrl || data.url;
+}
+
+function ListingSection({ title, description, children }) {
+  return (
+    <section className="listing-section-block">
+      <div className="listing-section-head">
+        <div>
+          <h4>{title}</h4>
+          {description ? <p>{description}</p> : null}
+        </div>
+      </div>
+      <div className="listing-section-grid">{children}</div>
+    </section>
+  );
+}
+
+function ListingField({ label, children, wide = false, help }) {
+  return (
+    <label className={`listing-form-field ${wide ? "wide" : ""}`}>
+      <span>{label}</span>
+      {children}
+      {help ? <small>{help}</small> : null}
+    </label>
+  );
 }
 
 function Shell({ children }) {
@@ -53,7 +112,18 @@ function Shell({ children }) {
             <p>Chalo Omkareshwar</p>
           </div>
         </div>
-        {user ? <div className="admin-chip">{user.email}</div> : null}
+        {user ? (
+          <>
+            <div className="admin-chip">{user.email}</div>
+            <div className="admin-profile-mini">
+              {user.avatar ? <img src={resolveMediaSrc(user.avatar)} alt={user.name || "Admin"} /> : <span>{(user.name || "AD").slice(0, 2).toUpperCase()}</span>}
+              <div>
+                <strong>{user.name || "Admin"}</strong>
+                <p>{user.phone || "No contact added"}</p>
+              </div>
+            </div>
+          </>
+        ) : null}
         <nav className="side-nav">
           <Link to="/dashboard">Dashboard</Link>
           <Link to="/pricing">Price Management</Link>
@@ -145,74 +215,239 @@ function LoginPage() {
 
 function SettingsPage() {
   const auth = useAdminAuth();
-  const [form, setForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: "", email: "", phone: "", avatar: "" });
+  const [profileMessage, setProfileMessage] = useState("");
+  const [profileError, setProfileError] = useState("");
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
+  const [passwordMessage, setPasswordMessage] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [avatarLoading, setAvatarLoading] = useState(false);
 
   if (!auth.user) {
     return <Navigate to="/login" replace />;
   }
 
-  const submit = async (event) => {
-    event.preventDefault();
-    setMessage("");
-    setError("");
+  useEffect(() => {
+    if (!auth.user) return;
+    setProfileForm({
+      name: auth.user.name || "",
+      email: auth.user.email || "",
+      phone: auth.user.phone || "",
+      avatar: auth.user.avatar || ""
+    });
+  }, [auth.user]);
 
-    if (form.newPassword !== form.confirmPassword) {
-      setError("New password and confirmation must match.");
+  const submitProfile = async (event) => {
+    event.preventDefault();
+    setProfileMessage("");
+    setProfileError("");
+
+    try {
+      setProfileLoading(true);
+      const { data } = await api.put("/admin/settings/profile", profileForm);
+      setProfileMessage(data.message || "Profile updated successfully.");
+      if (data.user && auth.setUser) {
+        auth.setUser(data.user);
+      }
+    } catch (err) {
+      setProfileError(getApiErrorMessage(err, "Unable to update profile."));
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
+  const submitPassword = async (event) => {
+    event.preventDefault();
+    setPasswordMessage("");
+    setPasswordError("");
+
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setPasswordError("New password and confirmation must match.");
       return;
     }
 
     try {
-      setLoading(true);
+      setPasswordLoading(true);
       const { data } = await api.put("/admin/settings/password", {
-        currentPassword: form.currentPassword,
-        newPassword: form.newPassword
+        currentPassword: passwordForm.currentPassword,
+        newPassword: passwordForm.newPassword
       });
-      setMessage(data.message || "Password updated successfully.");
-      setForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      setPasswordMessage(data.message || "Password updated successfully.");
+      setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
     } catch (err) {
-      setError(err.response?.data?.message || "Unable to update password.");
+      setPasswordError(getApiErrorMessage(err, "Unable to update password."));
     } finally {
-      setLoading(false);
+      setPasswordLoading(false);
     }
   };
 
   return (
     <Shell>
-      <section className="section-block">
-        <div className="section-head">
+      <section className="section-block settings-page">
+        <div className="section-head settings-head">
           <div>
             <span className="eyebrow">Settings</span>
-            <h3>Admin password management</h3>
+            <h3>Admin profile and security</h3>
+            <p>Update your name, email, phone number, avatar, and password from one place.</p>
           </div>
         </div>
-        <form className="admin-form settings-form" onSubmit={submit}>
-          <input
-            type="password"
-            placeholder="Current password"
-            value={form.currentPassword}
-            onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
-          />
-          <input
-            type="password"
-            placeholder="New password"
-            value={form.newPassword}
-            onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
-          />
-          <input
-            type="password"
-            placeholder="Confirm new password"
-            value={form.confirmPassword}
-            onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
-          />
-          <button className="action-button" type="submit" disabled={loading}>
-            {loading ? "Updating..." : "Update Password"}
-          </button>
-          {message ? <p className="status-line">{message}</p> : null}
-          {error ? <p className="error-text">{error}</p> : null}
-        </form>
+        <div className="settings-layout">
+          <form className="settings-card settings-profile-card" onSubmit={submitProfile}>
+            <div className="settings-card-head">
+              <div>
+                <span className="eyebrow">Profile</span>
+                <h3>Admin details</h3>
+                <p>These details appear in the admin panel and help keep your account recognizable.</p>
+              </div>
+              <div className="settings-avatar-wrap">
+                {profileForm.avatar ? (
+                  <img src={resolveMediaSrc(profileForm.avatar)} alt={profileForm.name || "Admin"} />
+                ) : (
+                  <div className="settings-avatar-empty">{(profileForm.name || "CO").slice(0, 2).toUpperCase()}</div>
+                )}
+              </div>
+            </div>
+
+            <div className="settings-grid">
+              <label className="settings-field">
+                <span>Full Name</span>
+                <input
+                  className="settings-input"
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                  placeholder="Admin name"
+                />
+              </label>
+              <label className="settings-field">
+                <span>Email Address</span>
+                <input
+                  className="settings-input"
+                  type="email"
+                  value={profileForm.email}
+                  onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                  placeholder="admin@example.com"
+                />
+              </label>
+              <label className="settings-field">
+                <span>Contact Number</span>
+                <input
+                  className="settings-input"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                  placeholder="+91 98765 43210"
+                />
+              </label>
+              <label className="settings-field">
+                <span>Avatar URL</span>
+                <input
+                  className="settings-input"
+                  value={profileForm.avatar}
+                  onChange={(e) => setProfileForm({ ...profileForm, avatar: e.target.value })}
+                  placeholder="https://..."
+                />
+              </label>
+              <label className="settings-field settings-field-wide">
+                <span>Upload Avatar</span>
+                <input
+                  className="settings-file"
+                  type="file"
+                  accept="image/*"
+                  disabled={avatarLoading}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      setAvatarLoading(true);
+                      const avatar = await uploadImageToServer(file, "admin-avatar");
+                      setProfileForm((current) => ({ ...current, avatar }));
+                      setProfileMessage("Avatar uploaded. Save profile to apply the change.");
+                      setProfileError("");
+                    } catch (err) {
+                      setProfileError(err.response?.data?.message || "Unable to upload avatar.");
+                    } finally {
+                      setAvatarLoading(false);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+                <small>{avatarLoading ? "Uploading avatar..." : "Uploading will store the image on the server and use the returned URL."}</small>
+              </label>
+            </div>
+
+            <div className="settings-actions">
+              <button className="action-button" type="submit" disabled={profileLoading}>
+                {profileLoading ? "Saving Profile..." : "Save Profile"}
+              </button>
+              <button
+                className="mini-button"
+                type="button"
+                onClick={() =>
+                  setProfileForm({
+                    name: auth.user.name || "",
+                    email: auth.user.email || "",
+                    phone: auth.user.phone || "",
+                    avatar: auth.user.avatar || ""
+                  })
+                }
+              >
+                Reset
+              </button>
+            </div>
+            {profileMessage ? <p className="status-line">{profileMessage}</p> : null}
+            {profileError ? <p className="error-text">{profileError}</p> : null}
+          </form>
+
+          <form className="settings-card settings-security-card" onSubmit={submitPassword}>
+            <div className="settings-card-head">
+              <div>
+                <span className="eyebrow">Security</span>
+                <h3>Password management</h3>
+                <p>Change the admin password whenever you need a quick security refresh.</p>
+              </div>
+            </div>
+            <div className="settings-grid settings-grid-tight">
+              <label className="settings-field settings-field-wide">
+                <span>Current Password</span>
+                <input
+                  className="settings-input"
+                  type="password"
+                  value={passwordForm.currentPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
+                  placeholder="Current password"
+                />
+              </label>
+              <label className="settings-field">
+                <span>New Password</span>
+                <input
+                  className="settings-input"
+                  type="password"
+                  value={passwordForm.newPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
+                  placeholder="New password"
+                />
+              </label>
+              <label className="settings-field">
+                <span>Confirm Password</span>
+                <input
+                  className="settings-input"
+                  type="password"
+                  value={passwordForm.confirmPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
+                  placeholder="Confirm new password"
+                />
+              </label>
+            </div>
+            <div className="settings-actions">
+              <button className="action-button" type="submit" disabled={passwordLoading}>
+                {passwordLoading ? "Updating..." : "Update Password"}
+              </button>
+            </div>
+            {passwordMessage ? <p className="status-line">{passwordMessage}</p> : null}
+            {passwordError ? <p className="error-text">{passwordError}</p> : null}
+          </form>
+        </div>
       </section>
     </Shell>
   );
@@ -234,6 +469,8 @@ function DashboardPage({ view = "dashboard" }) {
   const [blogs, setBlogs] = useState([]);
   const [pricing, setPricing] = useState(null);
   const [listings, setListings] = useState([]);
+  const [listingModalOpen, setListingModalOpen] = useState(false);
+  const [listingModalMode, setListingModalMode] = useState("create");
   const [editingListingId, setEditingListingId] = useState(null);
   const [editingBlogId, setEditingBlogId] = useState(null);
   const [listingPreview, setListingPreview] = useState({ imageUrl: "", gallery: [] });
@@ -344,6 +581,16 @@ function DashboardPage({ view = "dashboard" }) {
       .map((item) => item.trim())
       .filter(Boolean);
 
+  const normalizeListingMedia = (imageUrl = "", gallery = []) => {
+    const rawGallery = Array.isArray(gallery) ? gallery : [];
+    const normalizedImage = String(imageUrl || "").trim();
+    const merged = [normalizedImage, ...rawGallery].filter(Boolean);
+    return [
+      normalizedImage || merged.find((item) => /\/uploads\//i.test(item)) || merged[0] || "",
+      ...merged.filter((item) => item !== normalizedImage && !/^\/images\//i.test(item))
+    ].filter(Boolean);
+  };
+
   const readFileAsDataUrl = (file) =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -358,28 +605,10 @@ function DashboardPage({ view = "dashboard" }) {
       dataUrl,
       filename: `${prefix}-${file.name || "image"}`
     });
-    return data.url;
+    return data.absoluteUrl || data.url;
   };
 
-  const createListing = async (event) => {
-    event.preventDefault();
-    const payload = {
-      ...listingForm,
-      gallery: Array.isArray(listingForm.gallery) ? listingForm.gallery : [],
-      facilities: splitList(listingForm.facilities),
-      amenities: splitList(listingForm.amenities),
-      roomTypes: splitList(listingForm.roomTypes),
-      nearbyAttractions: splitList(listingForm.nearbyAttractions),
-      nearbyHotels: splitList(listingForm.nearbyHotels),
-      nearbyRestaurants: splitList(listingForm.nearbyRestaurants),
-      nearbyTemples: splitList(listingForm.nearbyTemples),
-      menuHighlights: splitList(listingForm.menuHighlights)
-    };
-    if (editingListingId) {
-      await api.put(`/admin/listings/${editingListingId}`, payload);
-    } else {
-      await api.post("/admin/listings", payload);
-    }
+  const resetListingForm = () => {
     setListingForm({
       type: "hotel",
       name: "",
@@ -423,8 +652,51 @@ function DashboardPage({ view = "dashboard" }) {
       metaTitle: "",
       metaDescription: ""
     });
-    setEditingListingId(null);
     setListingPreview({ imageUrl: "", gallery: [] });
+    setEditingListingId(null);
+  };
+
+  const openListingModal = (mode = "create", item = null) => {
+    if (mode === "create") {
+      resetListingForm();
+    }
+    if (mode === "edit" && item) {
+      editListing(item);
+    }
+    if (mode === "view" && item) {
+      setListingModalMode("view");
+      editListing(item);
+    }
+    setListingModalMode(mode);
+    setListingModalOpen(true);
+  };
+
+  const closeListingModal = () => {
+    setListingModalOpen(false);
+    setListingModalMode("create");
+  };
+
+  const createListing = async (event) => {
+    event.preventDefault();
+    const payload = {
+      ...listingForm,
+      gallery: normalizeListingMedia(listingForm.imageUrl, listingForm.gallery),
+      facilities: splitList(listingForm.facilities),
+      amenities: splitList(listingForm.amenities),
+      roomTypes: splitList(listingForm.roomTypes),
+      nearbyAttractions: splitList(listingForm.nearbyAttractions),
+      nearbyHotels: splitList(listingForm.nearbyHotels),
+      nearbyRestaurants: splitList(listingForm.nearbyRestaurants),
+      nearbyTemples: splitList(listingForm.nearbyTemples),
+      menuHighlights: splitList(listingForm.menuHighlights)
+    };
+    if (editingListingId) {
+      await api.put(`/admin/listings/${editingListingId}`, payload);
+    } else {
+      await api.post("/admin/listings", payload);
+    }
+    resetListingForm();
+    closeListingModal();
     await loadAll();
   };
 
@@ -704,25 +976,57 @@ function DashboardPage({ view = "dashboard" }) {
       ) : null}
 
       {show("dashboard") ? (
-      <section className="hero-panel">
-        <div className="hero-copy">
+      <section className="hero-panel dashboard-hero-panel">
+        <div className="dashboard-hero-copy">
           <span className="eyebrow">Admin dashboard</span>
           <h2>Platform control center</h2>
           <p>Monitor user growth, manage bookings and control all public listings from one screen.</p>
+          <div className="dashboard-quick-actions">
+            <Link className="ghost-button" to="/listings">
+              Manage Listings
+            </Link>
+            <Link className="ghost-button" to="/bookings">
+              Review Bookings
+            </Link>
+            <Link className="ghost-button" to="/tickets">
+              Support Tickets
+            </Link>
+          </div>
         </div>
-        <div className="stat-row">
-          <StatCard label="Users" value={summary.users ?? 0} />
-          <StatCard label="Bookings" value={summary.bookings ?? 0} />
-          <StatCard label="Listings" value={summary.listings ?? 0} />
-          <StatCard label="Drivers" value={summary.drivers ?? 0} />
+        <div className="dashboard-hero-side glass-card">
+          <div className="dashboard-hero-side-top">
+            <div>
+              <span className="scene-label">Today’s snapshot</span>
+              <strong>{summary.totalRevenue ?? 0} total revenue</strong>
+            </div>
+            <span className="badge">Live</span>
+          </div>
+          <div className="dashboard-hero-mini-grid">
+            <article>
+              <span>Users</span>
+              <strong>{summary.users ?? 0}</strong>
+            </article>
+            <article>
+              <span>Bookings</span>
+              <strong>{summary.bookings ?? 0}</strong>
+            </article>
+            <article>
+              <span>Listings</span>
+              <strong>{summary.listings ?? 0}</strong>
+            </article>
+            <article>
+              <span>Pending approvals</span>
+              <strong>{summary.pendingApprovals ?? 0}</strong>
+            </article>
+          </div>
+        </div>
+        <div className="dashboard-kpi-grid">
           <StatCard label="Active Drivers" value={summary.activeDrivers ?? 0} />
-          <StatCard label="Pending Approvals" value={summary.pendingApprovals ?? 0} />
           <StatCard label="Hotels" value={summary.hotels ?? 0} />
           <StatCard label="Restaurants" value={summary.restaurants ?? 0} />
           <StatCard label="Temples" value={summary.temples ?? 0} />
           <StatCard label="Reviews" value={summary.reviews ?? 0} />
           <StatCard label="Monthly Revenue" value={`Rs ${summary.monthlyRevenue ?? 0}`} />
-          <StatCard label="Total Revenue" value={`Rs ${summary.totalRevenue ?? 0}`} />
         </div>
       </section>
       ) : null}
@@ -732,304 +1036,300 @@ function DashboardPage({ view = "dashboard" }) {
         <div className="section-head">
           <div>
             <span className="eyebrow">Listings manager</span>
-            <h3>Create and manage local services</h3>
+            <h3>All created listings</h3>
+          </div>
+          <div className="section-head-actions">
+            <span className="listing-count">{listings.length} listings</span>
+            <button className="action-button" type="button" onClick={() => openListingModal("create")}>
+              Add Listing
+            </button>
           </div>
         </div>
-        <form className="admin-form" onSubmit={createListing}>
-          <select value={listingForm.type} onChange={(e) => setListingForm({ ...listingForm, type: e.target.value })}>
-            <option value="hotel">Hotel</option>
-            <option value="dharamshala">Dharamshala</option>
-            <option value="temple">Temple</option>
-            <option value="restaurant">Restaurant</option>
-            <option value="route">Route</option>
-            <option value="service">Service</option>
-          </select>
-          <input placeholder="Name" value={listingForm.name} onChange={(e) => setListingForm({ ...listingForm, name: e.target.value })} />
-          <input placeholder="Slug" value={listingForm.slug} onChange={(e) => setListingForm({ ...listingForm, slug: e.target.value })} />
-          <input placeholder="Category" value={listingForm.category} onChange={(e) => setListingForm({ ...listingForm, category: e.target.value })} />
-          <input placeholder="City" value={listingForm.city} onChange={(e) => setListingForm({ ...listingForm, city: e.target.value })} />
-          <input
-            placeholder="Location"
-            value={listingForm.location}
-            onChange={(e) => setListingForm({ ...listingForm, location: e.target.value })}
-          />
-          <input placeholder="Address" value={listingForm.address} onChange={(e) => setListingForm({ ...listingForm, address: e.target.value })} />
-          <input
-            placeholder="Description"
-            value={listingForm.description}
-            onChange={(e) => setListingForm({ ...listingForm, description: e.target.value })}
-          />
-          <input
-            placeholder="Long Description"
-            value={listingForm.longDescription}
-            onChange={(e) => setListingForm({ ...listingForm, longDescription: e.target.value })}
-          />
-          <input
-            type="number"
-            placeholder="Price"
-            value={listingForm.price}
-            onChange={(e) => setListingForm({ ...listingForm, price: Number(e.target.value) })}
-          />
-          <input
-            placeholder="Price Range"
-            value={listingForm.priceRange}
-            onChange={(e) => setListingForm({ ...listingForm, priceRange: e.target.value })}
-          />
-          <input
-            type="number"
-            placeholder="Number of Rooms"
-            value={listingForm.numberOfRooms}
-            onChange={(e) => setListingForm({ ...listingForm, numberOfRooms: Number(e.target.value) })}
-          />
-          <input
-            type="number"
-            step="0.1"
-            placeholder="Rating"
-            value={listingForm.rating}
-            onChange={(e) => setListingForm({ ...listingForm, rating: Number(e.target.value) })}
-          />
-          <input
-            placeholder="Availability Status"
-            value={listingForm.availabilityStatus}
-            onChange={(e) => setListingForm({ ...listingForm, availabilityStatus: e.target.value })}
-          />
-          <input
-            placeholder="Contact"
-            value={listingForm.contact}
-            onChange={(e) => setListingForm({ ...listingForm, contact: e.target.value })}
-          />
-          <input
-            placeholder="Contact Number"
-            value={listingForm.contactNumber}
-            onChange={(e) => setListingForm({ ...listingForm, contactNumber: e.target.value })}
-          />
-          <input
-            placeholder="WhatsApp Number"
-            value={listingForm.whatsappNumber}
-            onChange={(e) => setListingForm({ ...listingForm, whatsappNumber: e.target.value })}
-          />
-          <input
-            placeholder="Maps Location"
-            value={listingForm.mapsLocation}
-            onChange={(e) => setListingForm({ ...listingForm, mapsLocation: e.target.value })}
-          />
-          <input
-            placeholder="Website"
-            value={listingForm.website}
-            onChange={(e) => setListingForm({ ...listingForm, website: e.target.value })}
-          />
-          <input
-            placeholder="Cuisine Type"
-            value={listingForm.cuisineType}
-            onChange={(e) => setListingForm({ ...listingForm, cuisineType: e.target.value })}
-          />
-          <input
-            placeholder="Average Cost"
-            value={listingForm.averageCost}
-            onChange={(e) => setListingForm({ ...listingForm, averageCost: e.target.value })}
-          />
-          <input
-            placeholder="Opening Time"
-            value={listingForm.openingTime}
-            onChange={(e) => setListingForm({ ...listingForm, openingTime: e.target.value })}
-          />
-          <input
-            placeholder="Closing Time"
-            value={listingForm.closingTime}
-            onChange={(e) => setListingForm({ ...listingForm, closingTime: e.target.value })}
-          />
-          <input placeholder="History" value={listingForm.history} onChange={(e) => setListingForm({ ...listingForm, history: e.target.value })} />
-          <input
-            placeholder="Importance"
-            value={listingForm.importance}
-            onChange={(e) => setListingForm({ ...listingForm, importance: e.target.value })}
-          />
-          <input placeholder="Timings" value={listingForm.timings} onChange={(e) => setListingForm({ ...listingForm, timings: e.target.value })} />
-          <input
-            placeholder="Aarti Timings"
-            value={listingForm.aartiTimings}
-            onChange={(e) => setListingForm({ ...listingForm, aartiTimings: e.target.value })}
-          />
-          <input
-            placeholder="Distance From Temple"
-            value={listingForm.distanceFromTemple}
-            onChange={(e) => setListingForm({ ...listingForm, distanceFromTemple: e.target.value })}
-          />
-          <input
-            placeholder="Facilities (comma separated)"
-            value={listingForm.facilities}
-            onChange={(e) => setListingForm({ ...listingForm, facilities: e.target.value })}
-          />
-          <input
-            placeholder="Amenities (comma separated)"
-            value={listingForm.amenities}
-            onChange={(e) => setListingForm({ ...listingForm, amenities: e.target.value })}
-          />
-          <input
-            placeholder="Room Types (comma separated)"
-            value={listingForm.roomTypes}
-            onChange={(e) => setListingForm({ ...listingForm, roomTypes: e.target.value })}
-          />
-          <input
-            placeholder="Nearby Attractions (comma separated)"
-            value={listingForm.nearbyAttractions}
-            onChange={(e) => setListingForm({ ...listingForm, nearbyAttractions: e.target.value })}
-          />
-          <input
-            placeholder="Nearby Hotels (comma separated)"
-            value={listingForm.nearbyHotels}
-            onChange={(e) => setListingForm({ ...listingForm, nearbyHotels: e.target.value })}
-          />
-          <input
-            placeholder="Nearby Restaurants (comma separated)"
-            value={listingForm.nearbyRestaurants}
-            onChange={(e) => setListingForm({ ...listingForm, nearbyRestaurants: e.target.value })}
-          />
-          <input
-            placeholder="Nearby Temples (comma separated)"
-            value={listingForm.nearbyTemples}
-            onChange={(e) => setListingForm({ ...listingForm, nearbyTemples: e.target.value })}
-          />
-          <input
-            placeholder="Menu Highlights (comma separated)"
-            value={listingForm.menuHighlights}
-            onChange={(e) => setListingForm({ ...listingForm, menuHighlights: e.target.value })}
-          />
-          <input
-            placeholder="Image URL"
-            value={listingForm.imageUrl}
-            onChange={(e) => setListingForm({ ...listingForm, imageUrl: e.target.value })}
-          />
-          <input
-            type="file"
-            accept="image/*"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const imageUrl = await uploadFileToServer(file, "listing");
-              setListingForm((current) => ({ ...current, imageUrl }));
-              setListingPreview((current) => ({ ...current, imageUrl }));
-              e.target.value = "";
-            }}
-          />
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={async (e) => {
-              const files = Array.from(e.target.files || []);
-              if (!files.length) return;
-              const gallery = await Promise.all(files.map((file) => uploadFileToServer(file, "gallery")));
-              setListingForm((current) => ({ ...current, gallery }));
-              setListingPreview((current) => ({ ...current, gallery }));
-              e.target.value = "";
-            }}
-          />
-          {listingPreview.imageUrl ? (
-            <img className="listing-preview" src={resolveMediaSrc(listingPreview.imageUrl)} alt="Listing preview" />
-          ) : null}
-          <input
-            placeholder="Meta Title"
-            value={listingForm.metaTitle}
-            onChange={(e) => setListingForm({ ...listingForm, metaTitle: e.target.value })}
-          />
-          <input
-            placeholder="Meta Description"
-            value={listingForm.metaDescription}
-            onChange={(e) => setListingForm({ ...listingForm, metaDescription: e.target.value })}
-          />
-          <button className="action-button" type="submit">
-            {editingListingId ? "Update Listing" : "Add Listing"}
-          </button>
-          {editingListingId ? (
-            <button
-              className="mini-button"
-              type="button"
-              onClick={() => {
-                setEditingListingId(null);
-                setListingForm({
-                  type: "hotel",
-                  name: "",
-                  slug: "",
-                  category: "",
-                  city: "Omkareshwar",
-                  location: "",
-                  address: "",
-                  description: "",
-                  longDescription: "",
-                  price: 0,
-                  priceRange: "",
-                  numberOfRooms: 0,
-                  rating: 4.5,
-                  featured: true,
-                  availabilityStatus: "available",
-                  contact: "",
-                  contactNumber: "",
-                  whatsappNumber: "",
-                  mapsLocation: "",
-                  website: "",
-                  cuisineType: "",
-                  averageCost: "",
-                  openingTime: "",
-                  closingTime: "",
-                  history: "",
-                  importance: "",
-                  timings: "",
-                  aartiTimings: "",
-                  distanceFromTemple: "",
-                  facilities: "",
-                  amenities: "",
-                  roomTypes: "",
-                  nearbyAttractions: "",
-                  nearbyHotels: "",
-                  nearbyRestaurants: "",
-                  nearbyTemples: "",
-                  menuHighlights: "",
-                  imageUrl: "",
-                  gallery: [],
-                  metaTitle: "",
-                  metaDescription: ""
-                });
-                setListingPreview({ imageUrl: "", gallery: [] });
-              }}
-            >
-              Cancel
-            </button>
-          ) : null}
-        </form>
-
-        <div className="table-grid">
-          {listings.map((item) => (
-            <article className="table-card" key={item._id}>
-              <div className="table-card-top">
-                <span className="badge">{item.type}</span>
-                <strong>{item.featured ? "Featured" : "Normal"}</strong>
-              </div>
-              {item.imageUrl || item.gallery?.[0] ? (
-                <img
-                  className="listing-preview"
-                  src={resolveMediaSrc(item.imageUrl || item.gallery?.[0])}
-                  alt={item.name}
-                />
+        <div className="listing-table-wrap">
+          <table className="listing-table">
+            <thead>
+              <tr>
+                <th>Image</th>
+                <th>Name</th>
+                <th>Type</th>
+                <th>Location</th>
+                <th>Status</th>
+                <th className="actions-col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {listings.map((item) => (
+                <tr key={item._id}>
+                  <td>
+                    {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
+                      <img
+                        className="listing-thumb"
+                        src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])}
+                        alt={item.name}
+                      />
+                    ) : (
+                      <div className="listing-thumb listing-thumb-placeholder">No image</div>
+                    )}
+                  </td>
+                  <td>
+                    <strong>{item.name}</strong>
+                    <p>{item.category || item.description || "-"}</p>
+                  </td>
+                  <td>
+                    <span className="badge">{item.type}</span>
+                  </td>
+                  <td>
+                    <div className="listing-cell-stack">
+                      <strong>{item.location || "-"}</strong>
+                      <span>{item.city || "Omkareshwar"}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span className={`status-pill ${item.availabilityStatus === "available" || item.availabilityStatus === "open" ? "status-pill-success" : ""}`}>
+                      {item.featured ? "Featured" : "Normal"}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="table-actions listing-actions">
+                      <button className="mini-button" type="button" onClick={() => openListingModal("view", item)}>
+                        View
+                      </button>
+                      <button className="mini-button" type="button" onClick={() => openListingModal("edit", item)}>
+                        Edit
+                      </button>
+                      <button className="mini-button danger" onClick={() => deleteListing(item._id)} type="button">
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!listings.length ? (
+                <tr>
+                  <td colSpan="6">
+                    <div className="empty-box">No listings yet. Add your first listing.</div>
+                  </td>
+                </tr>
               ) : null}
-              <h4>{item.name}</h4>
-              <p>{item.location}</p>
-              <p>{item.description}</p>
-              <div className="table-actions">
-                <button className="mini-button" onClick={() => editListing(item)} type="button">
-                  Edit
-                </button>
-                <button className="mini-button" onClick={() => toggleFeatured(item)} type="button">
-                  Toggle Featured
-                </button>
-                <button className="mini-button danger" onClick={() => deleteListing(item._id)} type="button">
-                  Delete
-                </button>
-              </div>
-            </article>
-          ))}
+            </tbody>
+          </table>
         </div>
       </section>
+      ) : null}
+
+      {listingModalOpen ? (
+        <div className="modal-backdrop" onClick={closeListingModal} role="presentation">
+          <div className="listing-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">{listingModalMode === "view" ? "View Listing" : editingListingId ? "Edit Listing" : "Add Listing"}</span>
+                <h3>{listingForm.name || "Listing details"}</h3>
+              </div>
+              <button className="mini-button" type="button" onClick={closeListingModal}>
+                Close
+              </button>
+            </div>
+
+            <form className="listing-modal-form" onSubmit={createListing}>
+              <fieldset className="listing-fieldset" disabled={listingModalMode === "view"}>
+                <ListingSection title="Basic Details" description="Core information for the listing card and detail page.">
+                  <ListingField label="Listing Type">
+                    <select value={listingForm.type} onChange={(e) => setListingForm({ ...listingForm, type: e.target.value })}>
+                      <option value="hotel">Hotel</option>
+                      <option value="dharamshala">Dharamshala</option>
+                      <option value="temple">Temple</option>
+                      <option value="restaurant">Restaurant</option>
+                      <option value="route">Route</option>
+                      <option value="service">Service</option>
+                    </select>
+                  </ListingField>
+                  <ListingField label="Name">
+                    <input placeholder="Enter listing name" value={listingForm.name} onChange={(e) => setListingForm({ ...listingForm, name: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Slug">
+                    <input placeholder="e.g. indore-to-omkareshwar" value={listingForm.slug} onChange={(e) => setListingForm({ ...listingForm, slug: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Category">
+                    <input placeholder="e.g. budget, pilgrim, family" value={listingForm.category} onChange={(e) => setListingForm({ ...listingForm, category: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="City">
+                    <input placeholder="e.g. Omkareshwar" value={listingForm.city} onChange={(e) => setListingForm({ ...listingForm, city: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Location">
+                    <input placeholder="e.g. Main Market" value={listingForm.location} onChange={(e) => setListingForm({ ...listingForm, location: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Address" wide>
+                    <input placeholder="Full address" value={listingForm.address} onChange={(e) => setListingForm({ ...listingForm, address: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Short Description" wide>
+                    <input placeholder="One line summary shown on cards" value={listingForm.description} onChange={(e) => setListingForm({ ...listingForm, description: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Long Description" wide>
+                    <textarea
+                      placeholder="Detailed description for detail page"
+                      value={listingForm.longDescription}
+                      onChange={(e) => setListingForm({ ...listingForm, longDescription: e.target.value })}
+                    />
+                  </ListingField>
+                </ListingSection>
+
+                <ListingSection title="Pricing & Availability" description="Useful for hotels, restaurants, routes and services.">
+                  <ListingField label="Price">
+                    <input type="number" placeholder="0" value={listingForm.price} onChange={(e) => setListingForm({ ...listingForm, price: Number(e.target.value) })} />
+                  </ListingField>
+                  <ListingField label="Price Range">
+                    <input placeholder="e.g. Rs 500 - Rs 900" value={listingForm.priceRange} onChange={(e) => setListingForm({ ...listingForm, priceRange: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Number of Rooms">
+                    <input type="number" placeholder="0" value={listingForm.numberOfRooms} onChange={(e) => setListingForm({ ...listingForm, numberOfRooms: Number(e.target.value) })} />
+                  </ListingField>
+                  <ListingField label="Rating">
+                    <input type="number" step="0.1" placeholder="4.5" value={listingForm.rating} onChange={(e) => setListingForm({ ...listingForm, rating: Number(e.target.value) })} />
+                  </ListingField>
+                  <ListingField label="Availability Status">
+                    <input placeholder="available / open / closed" value={listingForm.availabilityStatus} onChange={(e) => setListingForm({ ...listingForm, availabilityStatus: e.target.value })} />
+                  </ListingField>
+                </ListingSection>
+
+                <ListingSection title="Contact & Online" description="Add public contact numbers and map links.">
+                  <ListingField label="Contact Name">
+                    <input placeholder="Contact person or business name" value={listingForm.contact} onChange={(e) => setListingForm({ ...listingForm, contact: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Contact Number">
+                    <input placeholder="+91 mobile number" value={listingForm.contactNumber} onChange={(e) => setListingForm({ ...listingForm, contactNumber: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="WhatsApp Number">
+                    <input placeholder="+91 mobile number" value={listingForm.whatsappNumber} onChange={(e) => setListingForm({ ...listingForm, whatsappNumber: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Maps Location" wide>
+                    <input placeholder="Google Maps search text or URL" value={listingForm.mapsLocation} onChange={(e) => setListingForm({ ...listingForm, mapsLocation: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Website" wide>
+                    <input placeholder="https://example.com" value={listingForm.website} onChange={(e) => setListingForm({ ...listingForm, website: e.target.value })} />
+                  </ListingField>
+                </ListingSection>
+
+                <ListingSection title="Details" description="Extra data for detail pages and SEO snippets.">
+                  <ListingField label="Cuisine Type">
+                    <input placeholder="Vegetarian, family, fast food" value={listingForm.cuisineType} onChange={(e) => setListingForm({ ...listingForm, cuisineType: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Average Cost">
+                    <input placeholder="e.g. Rs 120 - Rs 300" value={listingForm.averageCost} onChange={(e) => setListingForm({ ...listingForm, averageCost: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Opening Time">
+                    <input placeholder="e.g. 7:00 AM" value={listingForm.openingTime} onChange={(e) => setListingForm({ ...listingForm, openingTime: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Closing Time">
+                    <input placeholder="e.g. 10:00 PM" value={listingForm.closingTime} onChange={(e) => setListingForm({ ...listingForm, closingTime: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="History" wide>
+                    <input placeholder="Short history or background" value={listingForm.history} onChange={(e) => setListingForm({ ...listingForm, history: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Importance" wide>
+                    <input placeholder="Why is this place important?" value={listingForm.importance} onChange={(e) => setListingForm({ ...listingForm, importance: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Timings">
+                    <input placeholder="Darshan or service timings" value={listingForm.timings} onChange={(e) => setListingForm({ ...listingForm, timings: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Aarti Timings">
+                    <input placeholder="Morning / evening aarti" value={listingForm.aartiTimings} onChange={(e) => setListingForm({ ...listingForm, aartiTimings: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Distance From Temple">
+                    <input placeholder="e.g. 1.2 KM" value={listingForm.distanceFromTemple} onChange={(e) => setListingForm({ ...listingForm, distanceFromTemple: e.target.value })} />
+                  </ListingField>
+                </ListingSection>
+
+                <ListingSection title="Amenities" description="Enter comma separated values.">
+                  <ListingField label="Facilities" wide>
+                    <input placeholder="AC, parking, WiFi" value={listingForm.facilities} onChange={(e) => setListingForm({ ...listingForm, facilities: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Amenities" wide>
+                    <input placeholder="Lift, food, hot water" value={listingForm.amenities} onChange={(e) => setListingForm({ ...listingForm, amenities: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Room Types" wide>
+                    <input placeholder="Standard, deluxe, family suite" value={listingForm.roomTypes} onChange={(e) => setListingForm({ ...listingForm, roomTypes: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Nearby Attractions" wide>
+                    <input placeholder="Temple, ghat, bridge" value={listingForm.nearbyAttractions} onChange={(e) => setListingForm({ ...listingForm, nearbyAttractions: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Nearby Hotels" wide>
+                    <input placeholder="Hotel names separated by comma" value={listingForm.nearbyHotels} onChange={(e) => setListingForm({ ...listingForm, nearbyHotels: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Nearby Restaurants" wide>
+                    <input placeholder="Restaurants separated by comma" value={listingForm.nearbyRestaurants} onChange={(e) => setListingForm({ ...listingForm, nearbyRestaurants: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Nearby Temples" wide>
+                    <input placeholder="Temples separated by comma" value={listingForm.nearbyTemples} onChange={(e) => setListingForm({ ...listingForm, nearbyTemples: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Menu Highlights" wide>
+                    <input placeholder="Thali, poha, snacks" value={listingForm.menuHighlights} onChange={(e) => setListingForm({ ...listingForm, menuHighlights: e.target.value })} />
+                  </ListingField>
+                </ListingSection>
+
+                <ListingSection title="Media" description="Upload only the real image you want to show.">
+                  <ListingField label="Image URL" wide>
+                    <input placeholder="Optional direct image link" value={listingForm.imageUrl} onChange={(e) => setListingForm({ ...listingForm, imageUrl: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Upload Main Image" wide>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const imageUrl = await uploadFileToServer(file, "listing");
+                        setListingForm((current) => ({ ...current, imageUrl, gallery: [imageUrl] }));
+                        setListingPreview({ imageUrl, gallery: [imageUrl] });
+                        e.target.value = "";
+                      }}
+                    />
+                  </ListingField>
+                  <ListingField label="Upload Gallery Images" wide>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        if (!files.length) return;
+                        const gallery = await Promise.all(files.map((file) => uploadFileToServer(file, "gallery")));
+                        const primaryImage = gallery[0] || "";
+                        setListingForm((current) => ({ ...current, imageUrl: current.imageUrl || primaryImage, gallery }));
+                        setListingPreview({ imageUrl: primaryImage || listingForm.imageUrl, gallery });
+                        e.target.value = "";
+                      }}
+                    />
+                  </ListingField>
+                  <ListingField label="Preview" wide>
+                    {resolveMediaSrc(listingPreview.imageUrl || listingPreview.gallery?.[0]) ? (
+                      <img
+                        className="listing-preview"
+                        src={resolveMediaSrc(listingPreview.imageUrl || listingPreview.gallery?.[0])}
+                        alt="Listing preview"
+                      />
+                    ) : (
+                      <div className="listing-preview-empty">No image found</div>
+                    )}
+                  </ListingField>
+                </ListingSection>
+
+                <ListingSection title="SEO" description="Optional meta information for search and sharing.">
+                  <ListingField label="Meta Title" wide>
+                    <input placeholder="SEO title" value={listingForm.metaTitle} onChange={(e) => setListingForm({ ...listingForm, metaTitle: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Meta Description" wide>
+                    <input placeholder="SEO description" value={listingForm.metaDescription} onChange={(e) => setListingForm({ ...listingForm, metaDescription: e.target.value })} />
+                  </ListingField>
+                </ListingSection>
+              </fieldset>
+              {listingModalMode !== "view" ? (
+                <button className="action-button" type="submit">
+                  {editingListingId ? "Update Listing" : "Add Listing"}
+                </button>
+              ) : null}
+            </form>
+          </div>
+        </div>
       ) : null}
 
       {show("bookings") ? (
@@ -1275,68 +1575,112 @@ function DashboardPage({ view = "dashboard" }) {
           <div>
             <span className="eyebrow">Blog System</span>
             <h3>SEO articles and travel posts</h3>
+            <p>Create travel content, update SEO metadata, and manage featured blog posts from one clean editor.</p>
+          </div>
+          <div className="section-head-actions">
+            <span className="listing-count">{blogs.length} posts</span>
           </div>
         </div>
-        <form className="admin-form" onSubmit={createBlog}>
-          <input placeholder="Title" value={blogForm.title} onChange={(e) => setBlogForm({ ...blogForm, title: e.target.value })} />
-          <input placeholder="Slug" value={blogForm.slug} onChange={(e) => setBlogForm({ ...blogForm, slug: e.target.value })} />
-          <input placeholder="Category" value={blogForm.category} onChange={(e) => setBlogForm({ ...blogForm, category: e.target.value })} />
-          <input placeholder="Excerpt" value={blogForm.excerpt} onChange={(e) => setBlogForm({ ...blogForm, excerpt: e.target.value })} />
-          <textarea rows="4" placeholder="Content" value={blogForm.content} onChange={(e) => setBlogForm({ ...blogForm, content: e.target.value })} />
-          <input
-            placeholder="Cover Image URL"
-            value={blogForm.coverImage}
-            onChange={(e) => setBlogForm({ ...blogForm, coverImage: e.target.value })}
-          />
-          <input
-            type="file"
-            accept="image/*"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const coverImage = await uploadFileToServer(file, "blog");
-              setBlogForm((current) => ({ ...current, coverImage }));
-              e.target.value = "";
-            }}
-          />
-          <input placeholder="Tags comma separated" value={blogForm.tags} onChange={(e) => setBlogForm({ ...blogForm, tags: e.target.value })} />
-          <input placeholder="SEO Title" value={blogForm.seoTitle} onChange={(e) => setBlogForm({ ...blogForm, seoTitle: e.target.value })} />
-          <input placeholder="SEO Description" value={blogForm.seoDescription} onChange={(e) => setBlogForm({ ...blogForm, seoDescription: e.target.value })} />
-          <select value={blogForm.published ? "true" : "false"} onChange={(e) => setBlogForm({ ...blogForm, published: e.target.value === "true" })}>
-            <option value="true">Published</option>
-            <option value="false">Draft</option>
-          </select>
-          <select value={blogForm.featured ? "true" : "false"} onChange={(e) => setBlogForm({ ...blogForm, featured: e.target.value === "true" })}>
-            <option value="true">Featured</option>
-            <option value="false">Normal</option>
-          </select>
-          <button className="action-button" type="submit">
-            {editingBlogId ? "Update Blog" : "Add Blog"}
-          </button>
-          {editingBlogId ? (
-            <button
-              className="mini-button"
-              type="button"
-              onClick={() => {
-                setEditingBlogId(null);
-                setBlogForm({
-                  title: "",
-                  slug: "",
-                  category: "Travel Guides",
-                  excerpt: "",
-                  content: "",
-                  coverImage: "",
-                  tags: "",
-                  seoTitle: "",
-                  seoDescription: "",
-                  published: true,
-                  featured: false
-                });
-              }}
-            >
-              Cancel
+        <form className="blog-editor" onSubmit={createBlog}>
+          <div className="blog-editor-grid">
+            <label className="blog-field blog-field-wide">
+              <span>Title</span>
+              <input placeholder="Post title" value={blogForm.title} onChange={(e) => setBlogForm({ ...blogForm, title: e.target.value })} />
+            </label>
+            <label className="blog-field">
+              <span>Slug</span>
+              <input placeholder="post-slug" value={blogForm.slug} onChange={(e) => setBlogForm({ ...blogForm, slug: e.target.value })} />
+            </label>
+            <label className="blog-field">
+              <span>Category</span>
+              <input placeholder="Travel Guides" value={blogForm.category} onChange={(e) => setBlogForm({ ...blogForm, category: e.target.value })} />
+            </label>
+            <label className="blog-field blog-field-wide">
+              <span>Excerpt</span>
+              <input placeholder="Short summary shown on cards" value={blogForm.excerpt} onChange={(e) => setBlogForm({ ...blogForm, excerpt: e.target.value })} />
+            </label>
+            <label className="blog-field blog-field-wide">
+              <span>Content</span>
+              <textarea rows="6" placeholder="Article body" value={blogForm.content} onChange={(e) => setBlogForm({ ...blogForm, content: e.target.value })} />
+            </label>
+            <label className="blog-field blog-field-wide">
+              <span>Cover Image URL</span>
+              <input
+                placeholder="https://..."
+                value={blogForm.coverImage}
+                onChange={(e) => setBlogForm({ ...blogForm, coverImage: e.target.value })}
+              />
+            </label>
+            <label className="blog-field">
+              <span>Upload Cover Image</span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const coverImage = await uploadFileToServer(file, "blog");
+                  setBlogForm((current) => ({ ...current, coverImage }));
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            <label className="blog-field">
+              <span>Tags</span>
+              <input placeholder="comma separated" value={blogForm.tags} onChange={(e) => setBlogForm({ ...blogForm, tags: e.target.value })} />
+            </label>
+            <label className="blog-field">
+              <span>SEO Title</span>
+              <input placeholder="SEO title" value={blogForm.seoTitle} onChange={(e) => setBlogForm({ ...blogForm, seoTitle: e.target.value })} />
+            </label>
+            <label className="blog-field">
+              <span>SEO Description</span>
+              <input placeholder="SEO description" value={blogForm.seoDescription} onChange={(e) => setBlogForm({ ...blogForm, seoDescription: e.target.value })} />
+            </label>
+            <label className="blog-field">
+              <span>Status</span>
+              <select value={blogForm.published ? "true" : "false"} onChange={(e) => setBlogForm({ ...blogForm, published: e.target.value === "true" })}>
+                <option value="true">Published</option>
+                <option value="false">Draft</option>
+              </select>
+            </label>
+            <label className="blog-field">
+              <span>Visibility</span>
+              <select value={blogForm.featured ? "true" : "false"} onChange={(e) => setBlogForm({ ...blogForm, featured: e.target.value === "true" })}>
+                <option value="true">Featured</option>
+                <option value="false">Normal</option>
+              </select>
+            </label>
+          </div>
+          <div className="blog-editor-actions">
+            <button className="action-button" type="submit">
+              {editingBlogId ? "Update Blog" : "Add Blog"}
             </button>
-          ) : null}
+            {editingBlogId ? (
+              <button
+                className="mini-button"
+                type="button"
+                onClick={() => {
+                  setEditingBlogId(null);
+                  setBlogForm({
+                    title: "",
+                    slug: "",
+                    category: "Travel Guides",
+                    excerpt: "",
+                    content: "",
+                    coverImage: "",
+                    tags: "",
+                    seoTitle: "",
+                    seoDescription: "",
+                    published: true,
+                    featured: false
+                  });
+                }}
+              >
+                Cancel
+              </button>
+            ) : null}
+          </div>
         </form>
         <div className="table-list">
           {blogs.map((item) => (

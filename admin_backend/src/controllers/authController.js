@@ -7,7 +7,14 @@ function buildToken(userId) {
 }
 
 function safeUser(user) {
-  return { id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role };
+  return {
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    avatar: user.avatar || "",
+    role: user.role
+  };
 }
 
 export async function login(req, res) {
@@ -34,3 +41,5 @@ export async function login(req, res) {
 export async function me(req, res) {
   res.json({ user: safeUser(req.user) });
 }
+
+export { safeUser };

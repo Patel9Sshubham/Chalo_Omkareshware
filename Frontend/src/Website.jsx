@@ -12,10 +12,16 @@ const MEDIA_ORIGIN =
 function resolveMediaSrc(src = "") {
   if (!src) return "";
   if (/^(https?:|data:|blob:)/i.test(src)) return src;
-  if (src.startsWith("/uploads/") || src.startsWith("/images/")) {
+  if (src.startsWith("/uploads/")) {
     return `${MEDIA_ORIGIN}${src}`;
   }
   return src;
+}
+
+function pickBestMediaSrc(values = []) {
+  const normalized = values.flat().map((value) => resolveMediaSrc(value)).filter(Boolean);
+  const usable = normalized.filter((value) => /\/uploads\//i.test(value) || /^(https?:|data:|blob:)/i.test(value));
+  return usable[0] || "";
 }
 
 const navGroups = [
@@ -26,6 +32,7 @@ const navGroups = [
       { label: "Dharamshalas", href: "/dharamshalas" },
       { label: "Temples", href: "/temples" },
       { label: "Restaurants", href: "/restaurants" },
+      { label: "Parikrama", href: "/parikrama" },
       { label: "Travel Guide", href: "/travel-guide" },
       { label: "Blog", href: "/blog" }
     ]
@@ -48,6 +55,175 @@ const navGroups = [
     ]
   }
 ];
+
+const parikramaStops = [
+  {
+    id: "omkareshwar-temple",
+    name: "Omkareshwar Temple",
+    category: "Temple",
+    lat: 22.242053,
+    lng: 76.150682,
+    description: "Main jyotirlinga point on Mandhata island.",
+    guide:
+      "Welcome to Omkareshwar Temple. This is the main spiritual center of the parikrama route and a sacred Jyotirlinga site.",
+    mapsUrl: "https://www.google.com/maps?q=22.242053,76.150682"
+  },
+  {
+    id: "suspension-bridge",
+    name: "Suspension Bridge",
+    category: "View Point",
+    lat: 22.24412,
+    lng: 76.15145,
+    description: "Bridge view point connecting the river crossing.",
+    guide:
+      "You have reached the suspension bridge. Pause here for a river view and the moving connection between the island and the mainland.",
+    mapsUrl: "https://www.google.com/maps?q=22.24412,76.15145"
+  },
+  {
+    id: "mamleshwar-temple",
+    name: "Mamleshwar Temple",
+    category: "Temple",
+    lat: 22.23942,
+    lng: 76.14772,
+    description: "Ancient counterpart temple on the river bank.",
+    guide:
+      "This is Mamleshwar Temple, one of the most important sacred stops on the Omkareshwar pilgrimage circuit.",
+    mapsUrl: "https://www.google.com/maps?q=22.23942,76.14772"
+  },
+  {
+    id: "gauri-somnath",
+    name: "Gauri Somnath Temple",
+    category: "Temple",
+    lat: 22.23692,
+    lng: 76.14592,
+    description: "Popular devotional stop on the parikrama route.",
+    guide:
+      "You have arrived at Gauri Somnath Temple. Offer a quiet prayer and collect your route stamp here.",
+    mapsUrl: "https://www.google.com/maps?q=22.23692,76.14592"
+  },
+  {
+    id: "siddhanath-temple",
+    name: "Siddhanath Temple",
+    category: "Temple",
+    lat: 22.24092,
+    lng: 76.15418,
+    description: "Historic temple point with strong local pilgrimage value.",
+    guide:
+      "Welcome to Siddhanath Temple. This is one of the key parikrama stops and a great place for audio guidance.",
+    mapsUrl: "https://www.google.com/maps?q=22.24092,76.15418"
+  },
+  {
+    id: "narmada-ghat",
+    name: "Narmada Ghat",
+    category: "Ghat",
+    lat: 22.24506,
+    lng: 76.15398,
+    description: "River-side pause point for darshan and photography.",
+    guide:
+      "You have reached Narmada Ghat. Take a moment for the river view and complete your last stamp if you are nearby.",
+    mapsUrl: "https://www.google.com/maps?q=22.24506,76.15398"
+  }
+];
+
+const parikramaServices = [
+  "Temples",
+  "Toilets",
+  "Water",
+  "Food",
+  "Parking",
+  "Medical",
+  "Photo Spots"
+];
+
+function haversineDistanceMeters(a, b) {
+  if (!a || !b) return Infinity;
+  const toRad = (value) => (value * Math.PI) / 180;
+  const earthRadius = 6371000;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const root = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  return 2 * earthRadius * Math.asin(Math.min(1, Math.sqrt(root)));
+}
+
+function formatMeters(value) {
+  if (!Number.isFinite(value)) return "--";
+  if (value < 1000) return `${Math.round(value)} m`;
+  return `${(value / 1000).toFixed(2)} km`;
+}
+
+function buildParikramaCertificatePdf({ name, visitedCount, totalCount, completedAt }) {
+  const safeLines = [
+    "Omkareshwar Parikrama Certificate",
+    `Traveler: ${name || "Guest Traveler"}`,
+    `Completed route stops: ${visitedCount} of ${totalCount}`,
+    `Completion time: ${completedAt}`,
+    "Chalo Omkareshwar - Live Parikrama Journey",
+    "Thank you for completing the sacred circuit."
+  ];
+
+  const esc = (text) => String(text).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const contentLines = [
+    "BT",
+    "/F1 24 Tf",
+    "72 770 Td",
+    `(${esc(safeLines[0])}) Tj`,
+    "/F1 14 Tf",
+    "0 -42 Td",
+    ...safeLines.slice(1).flatMap((line, index) => {
+      const step = index === 0 ? -28 : -22;
+      return ["T*", `(${esc(line)}) Tj`, `0 ${step} Td`];
+    }),
+    "ET"
+  ].join("\n");
+
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${contentLines.length} >>\nstream\n${contentLines}\nendstream`
+  ];
+
+  const header = "%PDF-1.4\n";
+  const objectStrings = objects.map((object, index) => `${index + 1} 0 obj\n${object}\nendobj\n`);
+  let offset = header.length;
+  const offsets = objectStrings.map((object) => {
+    const current = offset;
+    offset += object.length;
+    return current;
+  });
+  const xrefStart = offset;
+  const xref = [
+    "xref",
+    `0 ${objects.length + 1}`,
+    "0000000000 65535 f ",
+    ...offsets.map((item) => `${String(item).padStart(10, "0")} 00000 n `),
+    "trailer",
+    `<< /Size ${objects.length + 1} /Root 1 0 R >>`,
+    "startxref",
+    String(xrefStart),
+    "%%EOF"
+  ].join("\n");
+
+  return new Blob([header, ...objectStrings, xref], { type: "application/pdf" });
+}
+
+function speakGuide(text) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return false;
+  }
+
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = 0.95;
+  utterance.pitch = 1;
+  window.speechSynthesis.speak(utterance);
+  return true;
+}
 
 function NavDropdown({ label, items }) {
   return (
@@ -180,6 +356,7 @@ function WebsiteShell({ children }) {
     "/dharamshalas": "Dharamshalas",
     "/temples": "Temples",
     "/restaurants": "Restaurants",
+    "/parikrama": "Parikrama",
     "/travel-guide": "Travel Guide",
     "/blog": "Blog"
   };
@@ -388,6 +565,9 @@ function Hero({ featured }) {
           <Link className="primary-button" to="/book">
             Book Ride
           </Link>
+          <Link className="ghost-button" to="/parikrama">
+            Start Parikrama
+          </Link>
           <Link className="ghost-button" to="/driver-apply">
             Become Driver
           </Link>
@@ -440,8 +620,8 @@ function Hero({ featured }) {
           {visualItems.map((item) => (
             <article className="mini-card mini-card-media" key={item._id || item.name}>
               <div className="mini-card-image">
-                {item.imageUrl || item.gallery?.[0] ? (
-                  <img src={resolveMediaSrc(item.imageUrl || item.gallery?.[0])} alt={item.name} />
+                {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
+                  <img src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])} alt={item.name} />
                 ) : (
                   <div className="mini-card-fallback">{String(item.name || "CO").slice(0, 2).toUpperCase()}</div>
                 )}
@@ -571,9 +751,9 @@ function CardGrid({ items, emptyText }) {
     <div className="card-grid">
       {items.map((item) => (
         <article className="info-card" key={item._id || item.name}>
-          {item.imageUrl || item.gallery?.[0] ? (
+          {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
             <div className="card-media">
-              <img src={resolveMediaSrc(item.imageUrl || item.gallery?.[0])} alt={item.name} />
+              <img src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])} alt={item.name} />
             </div>
           ) : null}
           <div className="info-card-top">
@@ -611,9 +791,9 @@ function ListingCardGrid({
         const isSaved = favorites.includes(item._id);
         return (
           <article className="info-card" key={item._id || item.name}>
-            {item.imageUrl || item.gallery?.[0] ? (
+            {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
               <div className="card-media">
-                <img src={resolveMediaSrc(item.imageUrl || item.gallery?.[0])} alt={item.name} />
+                <img src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])} alt={item.name} />
               </div>
             ) : null}
             <div className="info-card-top">
@@ -1007,6 +1187,482 @@ function TemplePage() {
 
 function TempleDetailRoute() {
   return <ListingDetailPage typeLabel="Temple" />;
+}
+
+function ParikramaPage() {
+  const { user } = useAuth();
+  const [tracking, setTracking] = useState(false);
+  const [permissionState, setPermissionState] = useState("idle");
+  const [currentPosition, setCurrentPosition] = useState(null);
+  const [accuracy, setAccuracy] = useState(null);
+  const [status, setStatus] = useState("Press start to request location access.");
+  const [visitedIds, setVisitedIds] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("parikrama.visited") || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const [stamps, setStamps] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("parikrama.stamps") || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const [startedAt, setStartedAt] = useState(() => localStorage.getItem("parikrama.startedAt") || "");
+  const [completedAt, setCompletedAt] = useState(() => localStorage.getItem("parikrama.completedAt") || "");
+  const [activeStopId, setActiveStopId] = useState(parikramaStops[0]?.id || "");
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  const [autoPlay, setAutoPlay] = useState(true);
+  const [showCertificate, setShowCertificate] = useState(false);
+  const watchIdRef = useRef(null);
+  const lastSpokenRef = useRef("");
+
+  useSeo(
+    "Omkareshwar Parikrama | Live GPS, Audio Guide and Certificate",
+    "Start Omkareshwar Parikrama with live GPS tracking, route progress, temple audio guide, stamps and a completion certificate.",
+    {
+      "@context": "https://schema.org",
+      "@type": "TouristAttraction",
+      name: "Omkareshwar Parikrama",
+      touristType: "Pilgrimage route"
+    }
+  );
+
+  useEffect(() => {
+    localStorage.setItem("parikrama.visited", JSON.stringify(visitedIds));
+  }, [visitedIds]);
+
+  useEffect(() => {
+    localStorage.setItem("parikrama.stamps", JSON.stringify(stamps));
+  }, [stamps]);
+
+  useEffect(() => {
+    if (startedAt) localStorage.setItem("parikrama.startedAt", startedAt);
+  }, [startedAt]);
+
+  useEffect(() => {
+    if (completedAt) localStorage.setItem("parikrama.completedAt", completedAt);
+  }, [completedAt]);
+
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const currentTargetIndex = parikramaStops.findIndex((stop) => !visitedIds.includes(stop.id));
+  const currentTarget = currentTargetIndex >= 0 ? parikramaStops[currentTargetIndex] : parikramaStops[parikramaStops.length - 1];
+  const progressValue = Math.round((visitedIds.length / parikramaStops.length) * 100);
+  const journeyComplete = visitedIds.length >= parikramaStops.length;
+  const completedLabel = completedAt ? new Date(completedAt).toLocaleString() : "";
+
+  const routeBounds = (() => {
+    const lats = parikramaStops.map((stop) => stop.lat);
+    const lngs = parikramaStops.map((stop) => stop.lng);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const minLng = Math.min(...lngs);
+    const maxLng = Math.max(...lngs);
+    return {
+      minLat,
+      maxLat,
+      minLng,
+      maxLng,
+      latSpan: Math.max(maxLat - minLat, 0.0001),
+      lngSpan: Math.max(maxLng - minLng, 0.0001)
+    };
+  })();
+
+  const projectPoint = (point) => {
+    const width = 1000;
+    const height = 700;
+    const padding = 54;
+    const x = padding + ((point.lng - routeBounds.minLng) / routeBounds.lngSpan) * (width - padding * 2);
+    const y = padding + ((routeBounds.maxLat - point.lat) / routeBounds.latSpan) * (height - padding * 2);
+    return {
+      x: Math.max(padding, Math.min(width - padding, x)),
+      y: Math.max(padding, Math.min(height - padding, y))
+    };
+  };
+
+  const currentProjected = currentPosition ? projectPoint(currentPosition) : null;
+  const routePolyline = parikramaStops.map((stop) => projectPoint(stop)).map((point) => `${point.x},${point.y}`).join(" ");
+
+  const announceStop = (stop) => {
+    if (!stop) return;
+    if (!audioEnabled) {
+      setStatus(`You have reached ${stop.name}. Audio is disabled.`);
+      return;
+    }
+
+    const didSpeak = speakGuide(`${stop.name}. ${stop.guide}`);
+    setStatus(didSpeak ? `Audio guide started for ${stop.name}.` : `Reached ${stop.name}.`);
+    lastSpokenRef.current = stop.id;
+  };
+
+  const markStopVisited = (stop, source = "GPS") => {
+    const alreadyVisited = visitedIds.includes(stop.id);
+    const nextVisitedCount = alreadyVisited ? visitedIds.length : visitedIds.length + 1;
+
+    setVisitedIds((current) => (current.includes(stop.id) ? current : [...current, stop.id]));
+    setStamps((current) => (current.includes(stop.id) ? current : [...current, stop.id]));
+    if (!startedAt) setStartedAt(new Date().toISOString());
+    setStatus(`${source}: You have reached ${stop.name}. Stamp collected.`);
+    setActiveStopId(stop.id);
+    announceStop(stop);
+    if (nextVisitedCount >= parikramaStops.length && !completedAt) {
+      const now = new Date().toISOString();
+      setCompletedAt(now);
+      setShowCertificate(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!tracking || !currentPosition) return;
+
+    let nearestStop = null;
+    let nearestDistance = Infinity;
+
+    for (const stop of parikramaStops) {
+      const distance = haversineDistanceMeters(currentPosition, stop);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestStop = stop;
+      }
+    }
+
+    if (currentTarget) {
+      const targetDistance = haversineDistanceMeters(currentPosition, currentTarget);
+      setActiveStopId(currentTarget.id);
+
+      if (targetDistance <= 50 && !visitedIds.includes(currentTarget.id)) {
+        markStopVisited(currentTarget);
+        return;
+      }
+
+      if (autoPlay && targetDistance <= 30 && lastSpokenRef.current !== currentTarget.id) {
+        announceStop(currentTarget);
+      } else if (tracking) {
+        const nearestLabel = nearestStop ? `Nearest stop: ${nearestStop.name} (${formatMeters(nearestDistance)} away).` : "";
+        setStatus(
+          `Tracking live position. Current target: ${currentTarget.name} (${formatMeters(targetDistance)} away). ${nearestLabel}`.trim()
+        );
+      }
+    }
+  }, [tracking, currentPosition, autoPlay, visitedIds, currentTarget]);
+
+  useEffect(() => {
+    if (journeyComplete && !completedAt) {
+      setCompletedAt(new Date().toISOString());
+      setShowCertificate(true);
+    }
+  }, [journeyComplete, completedAt]);
+
+  const startTracking = async () => {
+    if (!navigator.geolocation) {
+      setPermissionState("unsupported");
+      setStatus("Geolocation is not supported on this device.");
+      return;
+    }
+
+    setPermissionState("requesting");
+    setStatus("Waiting for location permission...");
+
+    const beginWatch = () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        (position) => {
+          setTracking(true);
+          setPermissionState("granted");
+          setCurrentPosition({
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          });
+          setAccuracy(position.coords.accuracy || null);
+          setStatus("Live GPS active. Walking the parikrama route...");
+        },
+        (error) => {
+          setPermissionState("denied");
+          setStatus(error.message || "Unable to access your location.");
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 5000,
+          timeout: 15000
+        }
+      );
+    };
+
+    beginWatch();
+  };
+
+  const stopTracking = () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setTracking(false);
+    setStatus("Live tracking stopped.");
+  };
+
+  const resetJourney = () => {
+    stopTracking();
+    setVisitedIds([]);
+    setStamps([]);
+    setCurrentPosition(null);
+    setAccuracy(null);
+    setActiveStopId(parikramaStops[0]?.id || "");
+    setStartedAt("");
+    setCompletedAt("");
+    setShowCertificate(false);
+    lastSpokenRef.current = "";
+    localStorage.removeItem("parikrama.visited");
+    localStorage.removeItem("parikrama.stamps");
+    localStorage.removeItem("parikrama.startedAt");
+    localStorage.removeItem("parikrama.completedAt");
+    setStatus("Journey reset. Press start to begin again.");
+  };
+
+  const downloadCertificate = () => {
+    const completedTime = completedAt || new Date().toISOString();
+    const blob = buildParikramaCertificatePdf({
+      name: user?.name || "Guest Traveler",
+      visitedCount: visitedIds.length,
+      totalCount: parikramaStops.length,
+      completedAt: new Date(completedTime).toLocaleString()
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "omkareshwar-parikrama-certificate.pdf";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <WebsiteShell>
+      <main className="page">
+        <section className="section parikrama-hero">
+          <div className="parikrama-hero-copy">
+            <span className="pill">Live Parikrama</span>
+            <h1>Omkareshwar Parikrama with GPS, audio and stamps</h1>
+            <p>
+              Start the route, allow location access, and walk through Omkareshwar with live temple detection,
+              guide audio, and a completion certificate.
+            </p>
+            <div className="hero-actions">
+              {!tracking ? (
+                <button className="primary-button" type="button" onClick={startTracking}>
+                  Start Omkareshwar Parikrama
+                </button>
+              ) : (
+                <button className="primary-button" type="button" onClick={stopTracking}>
+                  Stop Tracking
+                </button>
+              )}
+              <button className="ghost-button" type="button" onClick={resetJourney}>
+                Reset Journey
+              </button>
+              <Link className="ghost-button" to="/temples">
+                Temple Directory
+              </Link>
+            </div>
+            <div className="parikrama-meta">
+              <article>
+                <strong>{progressValue}%</strong>
+                <span>Completed</span>
+              </article>
+              <article>
+                <strong>{visitedIds.length}</strong>
+                <span>Visited stops</span>
+              </article>
+              <article>
+                <strong>{currentPosition ? formatMeters(accuracy) : "Waiting"}</strong>
+                <span>GPS accuracy</span>
+              </article>
+            </div>
+          </div>
+          <div className="parikrama-status-card glass-card">
+            <span className="scene-label">Live status</span>
+            <h3>{tracking ? "Tracking enabled" : "Not started yet"}</h3>
+            <p>{status}</p>
+            <div className="parikrama-switches">
+              <button className={`toggle-chip ${audioEnabled ? "active" : ""}`} type="button" onClick={() => setAudioEnabled((current) => !current)}>
+                Audio {audioEnabled ? "On" : "Off"}
+              </button>
+              <button className={`toggle-chip ${autoPlay ? "active" : ""}`} type="button" onClick={() => setAutoPlay((current) => !current)}>
+                Auto Guide {autoPlay ? "On" : "Off"}
+              </button>
+            </div>
+            <div className="route-progress">
+              <div className="route-progress-bar">
+                <span style={{ width: `${progressValue}%` }} />
+              </div>
+              <small>
+                {visitedIds.length} of {parikramaStops.length} stops visited
+              </small>
+            </div>
+            {journeyComplete ? (
+              <div className="certificate-callout">
+                <strong>Route completed</strong>
+                <p>Download your certificate and share it on WhatsApp after the final stop.</p>
+                <button className="primary-button" type="button" onClick={downloadCertificate}>
+                  Download Certificate
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="section">
+          <SectionHeading
+            eyebrow="Live Map"
+            title="Track your blue dot on the parikrama route"
+            subtitle="Coordinates are approximate and can be refined later from the admin side."
+          />
+          <div className="parikrama-map-shell">
+            <svg className="parikrama-map" viewBox="0 0 1000 700" role="img" aria-label="Omkareshwar parikrama map">
+              <defs>
+                <linearGradient id="routeGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#f97316" />
+                  <stop offset="100%" stopColor="#2563eb" />
+                </linearGradient>
+              </defs>
+              <rect width="1000" height="700" rx="34" fill="#0f172a" />
+              <polyline points={routePolyline} fill="none" stroke="url(#routeGradient)" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="20 18" opacity="0.9" />
+              {parikramaStops.map((stop, index) => {
+                const point = projectPoint(stop);
+                const visited = visitedIds.includes(stop.id);
+                const unlocked = index === 0 || visitedIds.includes(parikramaStops[index - 1]?.id);
+                return (
+                  <g key={stop.id}>
+                    <circle cx={point.x} cy={point.y} r="26" fill={visited ? "#16a34a" : unlocked ? "#f97316" : "#475569"} opacity="0.28" />
+                    <circle cx={point.x} cy={point.y} r="11" fill={visited ? "#16a34a" : unlocked ? "#f97316" : "#94a3b8"} />
+                    <text x={point.x + 18} y={point.y - 18} fill="#e2e8f0" fontSize="22" fontWeight="700">
+                      {stop.name}
+                    </text>
+                    <text x={point.x + 18} y={point.y + 8} fill="#94a3b8" fontSize="14">
+                      {stop.category}
+                    </text>
+                  </g>
+                );
+              })}
+              {currentProjected ? (
+                <g>
+                  <circle cx={currentProjected.x} cy={currentProjected.y} r="16" fill="#3b82f6" opacity="0.25">
+                    <animate attributeName="r" values="16;22;16" dur="2s" repeatCount="indefinite" />
+                  </circle>
+                  <circle cx={currentProjected.x} cy={currentProjected.y} r="8" fill="#3b82f6" />
+                </g>
+              ) : null}
+            </svg>
+            <div className="parikrama-map-legend">
+              <span><i className="legend-dot blue" /> Blue dot = your location</span>
+              <span><i className="legend-dot green" /> Visited stop</span>
+              <span><i className="legend-dot orange" /> Next unlocked stop</span>
+            </div>
+          </div>
+        </section>
+
+        <section className="section">
+          <SectionHeading
+            eyebrow="Route Stops"
+            title="Visit stops one by one and collect stamps"
+            subtitle="The next temple unlocks after you visit the current one."
+          />
+          <div className="parikrama-grid">
+            {parikramaStops.map((stop, index) => {
+              const visited = visitedIds.includes(stop.id);
+              const unlocked = index === 0 || visitedIds.includes(parikramaStops[index - 1]?.id);
+              const distance = currentPosition ? haversineDistanceMeters(currentPosition, stop) : null;
+              const isActive = activeStopId === stop.id;
+              return (
+                <article className={`parikrama-card ${visited ? "visited" : ""} ${isActive ? "active" : ""}`} key={stop.id}>
+                  <div className="parikrama-card-head">
+                    <span className="pill">{stop.category}</span>
+                    <span className={`stamp-chip ${visited ? "collected" : unlocked ? "open" : "locked"}`}>
+                      {visited ? "Stamp collected" : unlocked ? "Unlocked" : "Locked"}
+                    </span>
+                  </div>
+                  <h3>{stop.name}</h3>
+                  <p>{stop.description}</p>
+                  <div className="parikrama-card-meta">
+                    <span>{formatMeters(distance)}</span>
+                    <span>{unlocked ? "Ready to visit" : "Visit previous stop first"}</span>
+                  </div>
+                  <div className="hero-actions parikrama-card-actions">
+                    <button className="ghost-button" type="button" onClick={() => announceStop(stop)}>
+                      Listen Guide
+                    </button>
+                    <a className="ghost-button" href={stop.mapsUrl} target="_blank" rel="noreferrer">
+                      Open Map
+                    </a>
+                    <button
+                      className="primary-button"
+                      type="button"
+                      disabled={distance === null || distance > 50}
+                      onClick={() => markStopVisited(stop, "Manual")}
+                    >
+                      Collect Stamp
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="section">
+          <SectionHeading
+            eyebrow="Pilgrim Essentials"
+            title="Helpful services to show on the route"
+            subtitle="These points can be expanded later through admin management."
+          />
+          <div className="pill-grid parikrama-service-grid">
+            {parikramaServices.map((service) => (
+              <div className="pill-card" key={service}>
+                {service}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {showCertificate ? (
+          <section className="section">
+            <div className="certificate-card glass-card">
+              <div>
+                <span className="pill">Certificate</span>
+                <h3>Congratulations, you completed Omkareshwar Parikrama.</h3>
+                <p>
+                  Completed on {completedLabel || "just now"} with {visitedIds.length} route stops visited.
+                </p>
+              </div>
+              <div className="hero-actions">
+                <button className="primary-button" type="button" onClick={downloadCertificate}>
+                  Download PDF
+                </button>
+                <button className="ghost-button" type="button" onClick={() => setShowCertificate((current) => !current)}>
+                  {showCertificate ? "Hide Certificate" : "Show Certificate"}
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : null}
+      </main>
+    </WebsiteShell>
+  );
 }
 
 function AuthPage({ mode }) {
@@ -2587,6 +3243,7 @@ export default function Website() {
       <Route path="/restaurants/:slug" element={<RestaurantDetailRoute />} />
       <Route path="/temples" element={<TemplePage />} />
       <Route path="/temples/:slug" element={<TempleDetailRoute />} />
+      <Route path="/parikrama" element={<ParikramaPage />} />
       <Route path="/travel-guide" element={<TravelGuidePage />} />
       <Route path="/attractions" element={<AttractionsPage />} />
       <Route path="/blog" element={<BlogPage />} />

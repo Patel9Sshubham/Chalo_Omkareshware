@@ -9,6 +9,30 @@ function slugify(value = "") {
     .replace(/^-+|-+$/g, "");
 }
 
+function normalizeMediaValue(value = "") {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (/^(https?:|data:|blob:)/i.test(text)) return text;
+  return text;
+}
+
+function normalizeListingPayload(body = {}) {
+  const rawGallery = Array.isArray(body.gallery)
+    ? body.gallery.map((item) => normalizeMediaValue(item)).filter(Boolean)
+    : [];
+  const imageUrl = normalizeMediaValue(body.imageUrl) || rawGallery.find((item) => /\/uploads\//i.test(item)) || rawGallery[0] || "";
+  const gallery = [
+    imageUrl,
+    ...rawGallery.filter((item) => item !== imageUrl && !/^\/images\//i.test(item))
+  ].filter(Boolean);
+
+  return {
+    ...body,
+    imageUrl,
+    gallery
+  };
+}
+
 export async function getListings(req, res) {
   const listings = await Listing.find().sort({ featured: -1, createdAt: -1 });
   res.json({ listings });
@@ -16,7 +40,7 @@ export async function getListings(req, res) {
 
 export async function createListing(req, res) {
   const payload = {
-    ...req.body,
+    ...normalizeListingPayload(req.body),
     slug: req.body.slug || slugify(req.body.name)
   };
   const listing = await Listing.create(payload);
@@ -25,7 +49,7 @@ export async function createListing(req, res) {
 
 export async function updateListing(req, res) {
   const updates = {
-    ...req.body
+    ...normalizeListingPayload(req.body)
   };
   if (req.body.name && !req.body.slug) {
     updates.slug = slugify(req.body.name);

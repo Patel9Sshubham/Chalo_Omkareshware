@@ -19,6 +19,8 @@ dotenv.config();
 const app = express();
 const port = process.env.PORT || 4001;
 const uploadsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
+let dbReady = false;
+let dbStatusMessage = "Database is connecting...";
 
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
@@ -50,6 +52,21 @@ app.get("/images/:fileName", (req, res) => {
 });
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "admin-backend" }));
+
+app.use((req, res, next) => {
+  if (req.path === "/api/health") {
+    return next();
+  }
+
+  if (!dbReady) {
+    return res.status(503).json({
+      message: dbStatusMessage
+    });
+  }
+
+  return next();
+});
+
 app.use("/api/admin/auth", authRoutes);
 app.use("/api/admin/dashboard", dashboardRoutes);
 app.use("/api/admin/listings", listingRoutes);
@@ -58,6 +75,12 @@ app.use("/api/admin/blogs", blogRoutes);
 app.use("/api/admin/reviews", reviewRoutes);
 app.use("/api/admin/uploads", uploadRoutes);
 app.use("/api/admin/settings", settingsRoutes);
+
+app.use((req, res, _next) => {
+  res.status(404).json({
+    message: `Route ${req.method} ${req.originalUrl} not found.`
+  });
+});
 
 app.use((err, _req, res, _next) => {
   console.error(err);
@@ -68,10 +91,21 @@ app.use((err, _req, res, _next) => {
 
 async function start() {
   const mongoUri = resolveMongoUri();
-  await connectDB(mongoUri);
   app.listen(port, () => {
     console.log(`Admin backend running on port ${port}`);
   });
+
+  connectDB(mongoUri)
+    .then(() => {
+      dbReady = true;
+      dbStatusMessage = "Database is ready.";
+      console.log("Admin backend connected to MongoDB successfully.");
+    })
+    .catch((error) => {
+      dbReady = false;
+      dbStatusMessage = error?.message || "Database connection failed.";
+      console.error("Admin backend MongoDB connection failed:", error);
+    });
 }
 
 start().catch((error) => {

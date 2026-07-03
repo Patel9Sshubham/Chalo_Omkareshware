@@ -9,6 +9,30 @@ function slugify(value = "") {
     .replace(/^-+|-+$/g, "");
 }
 
+function normalizeMediaValue(value = "") {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (/^(https?:|data:|blob:)/i.test(text)) return text;
+  return text;
+}
+
+function normalizeGallery(body = {}) {
+  const rawGallery = Array.isArray(body.gallery)
+    ? body.gallery.map((item) => normalizeMediaValue(item)).filter(Boolean)
+    : [];
+  const imageUrl = normalizeMediaValue(body.imageUrl) || rawGallery.find((item) => /\/uploads\//i.test(item)) || rawGallery[0] || "";
+  const gallery = [
+    imageUrl,
+    ...rawGallery.filter((item) => item !== imageUrl && !/^\/images\//i.test(item))
+  ].filter(Boolean);
+
+  return {
+    ...body,
+    imageUrl,
+    gallery
+  };
+}
+
 export async function getHomeData(req, res) {
   const listings = await Listing.find().sort({ featured: -1, createdAt: -1 });
   const featured = listings.filter((item) => item.featured);
