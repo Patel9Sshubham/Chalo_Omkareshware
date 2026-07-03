@@ -11,6 +11,7 @@ import reviewRoutes from "./routes/reviewRoutes.js";
 import uploadRoutes from "./routes/uploadRoutes.js";
 import settingsRoutes from "./routes/settingsRoutes.js";
 import { connectDB, resolveMongoUri } from "./config/db.js";
+import { migrateStoredMediaToDataUrls } from "./utils/mediaMigration.js";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -100,6 +101,9 @@ async function start() {
       dbReady = true;
       dbStatusMessage = "Database is ready.";
       console.log("Admin backend connected to MongoDB successfully.");
+      migrateStoredMediaToDataUrls()
+        .then(() => console.log("Admin backend media migration complete."))
+        .catch((error) => console.error("Admin backend media migration failed:", error));
     })
     .catch((error) => {
       dbReady = false;

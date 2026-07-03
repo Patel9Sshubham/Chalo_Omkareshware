@@ -46,6 +46,7 @@ export async function uploadImage(req, res) {
   const publicUrl = `/uploads/${finalName}`;
 
   res.status(201).json({
+    dataUrl,
     url: publicUrl,
     absoluteUrl: `${publicBase}${publicUrl}`,
     fileName: finalName,

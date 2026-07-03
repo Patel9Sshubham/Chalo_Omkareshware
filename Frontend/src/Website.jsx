@@ -15,6 +15,7 @@ function resolveMediaSrc(src = "") {
   if (src.startsWith("/uploads/")) {
     return `${MEDIA_ORIGIN}${src}`;
   }
+  if (src.startsWith("/images/")) return "";
   return src;
 }
 

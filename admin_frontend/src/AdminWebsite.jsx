@@ -10,9 +10,13 @@ const MEDIA_ORIGIN =
 function resolveMediaSrc(src = "") {
   if (!src) return "";
   if (/^(https?:|data:|blob:)/i.test(src)) return src;
+  if (src.startsWith("uploads/")) {
+    return `${MEDIA_ORIGIN}/${src}`;
+  }
   if (src.startsWith("/uploads/")) {
     return `${MEDIA_ORIGIN}${src}`;
   }
+  if (src.startsWith("/images/")) return "";
   return src;
 }
 
@@ -20,6 +24,25 @@ function pickBestMediaSrc(values = []) {
   const normalized = values.flat().map((value) => resolveMediaSrc(value)).filter(Boolean);
   const usable = normalized.filter((value) => /\/uploads\//i.test(value) || /^(https?:|data:|blob:)/i.test(value));
   return usable[0] || "";
+}
+
+function MediaThumb({ src, alt, emptyLabel = "No image found", className = "" }) {
+  const [failed, setFailed] = useState(false);
+  const resolved = resolveMediaSrc(src);
+
+  if (!resolved || failed) {
+    return <div className={`listing-thumb listing-thumb-placeholder ${className}`.trim()}>{emptyLabel}</div>;
+  }
+
+  return (
+    <img
+      className={`listing-thumb ${className}`.trim()}
+      src={resolved}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 function getApiErrorMessage(error, fallback) {
@@ -48,7 +71,7 @@ async function uploadImageToServer(file, prefix) {
     dataUrl,
     filename: `${prefix}-${file.name || "image"}`
   });
-  return data.absoluteUrl || data.url;
+  return data.dataUrl || data.absoluteUrl || data.url;
 }
 
 function ListingSection({ title, description, children }) {
@@ -565,6 +588,8 @@ function DashboardPage({ view = "dashboard" }) {
     );
   };
 
+  const spotlightListings = listings.slice(0, 3);
+
   useEffect(() => {
     if (auth.user) {
       loadAll();
@@ -1028,6 +1053,22 @@ function DashboardPage({ view = "dashboard" }) {
           <StatCard label="Reviews" value={summary.reviews ?? 0} />
           <StatCard label="Monthly Revenue" value={`Rs ${summary.monthlyRevenue ?? 0}`} />
         </div>
+        <div className="dashboard-spotlight">
+          {spotlightListings.map((item) => (
+            <article className="dashboard-spotlight-card" key={item._id}>
+              <MediaThumb
+                src={item.imageUrl || item.gallery?.[0]}
+                alt={item.name}
+                emptyLabel={item.name ? "No image" : "No image"}
+              />
+              <div>
+                <span className="badge">{item.type}</span>
+                <strong>{item.name}</strong>
+                <p>{item.location || item.city || "Omkareshwar"}</p>
+              </div>
+            </article>
+          ))}
+        </div>
       </section>
       ) : null}
 
@@ -1061,15 +1102,11 @@ function DashboardPage({ view = "dashboard" }) {
               {listings.map((item) => (
                 <tr key={item._id}>
                   <td>
-                    {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
-                      <img
-                        className="listing-thumb"
-                        src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])}
-                        alt={item.name}
-                      />
-                    ) : (
-                      <div className="listing-thumb listing-thumb-placeholder">No image</div>
-                    )}
+                    <MediaThumb
+                      src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])}
+                      alt={item.name}
+                      emptyLabel="No image"
+                    />
                   </td>
                   <td>
                     <strong>{item.name}</strong>

@@ -13,6 +13,7 @@ function normalizeMediaValue(value = "") {
   const text = String(value || "").trim();
   if (!text) return "";
   if (/^(https?:|data:|blob:)/i.test(text)) return text;
+  if (text.startsWith("/images/")) return "";
   return text;
 }
 
