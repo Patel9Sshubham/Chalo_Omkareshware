@@ -14,6 +14,8 @@ import contactRoutes from "./routes/contactRoutes.js";
 import blogRoutes from "./routes/blogRoutes.js";
 import reviewRoutes from "./routes/reviewRoutes.js";
 import seoRoutes from "./routes/seoRoutes.js";
+import mediaRoutes from "./routes/mediaRoutes.js";
+import tableBookingRoutes from "./routes/tableBookingRoutes.js";
 import path from "path";
 import { fileURLToPath } from "url";
 import { connectDB, resolveMongoUri } from "./config/db.js";
@@ -26,7 +28,7 @@ const port = process.env.PORT || 4000;
 const uploadsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
 
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "25mb" }));
 app.use(morgan("dev"));
 app.use("/uploads", express.static(uploadsDir));
 app.get("/images/:fileName", (req, res) => {
@@ -67,6 +69,8 @@ app.use("/api/contact", contactRoutes);
 app.use("/api/blogs", blogRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/seo", seoRoutes);
+app.use("/api/media", mediaRoutes);
+app.use("/api/table-bookings", tableBookingRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);

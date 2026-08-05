@@ -3,6 +3,35 @@ import Razorpay from "razorpay";
 import Booking from "../models/Booking.js";
 import Payment from "../models/Payment.js";
 import Notification from "../models/Notification.js";
+import { arePaymentsEnabled, hasRazorpayCredentials, isOnlineCheckoutLive } from "../utils/paymentMode.js";
+
+/** Tells the frontend which payment options it should offer right now. */
+export async function getPaymentConfig(_req, res) {
+  const live = isOnlineCheckoutLive();
+
+  res.json({
+    onlineCheckoutLive: live,
+    paymentsEnabled: arePaymentsEnabled(),
+    gatewayConfigured: hasRazorpayCredentials(),
+    options: [
+      {
+        value: "cash",
+        label: "Pay cash to the driver",
+        description: "Hand the fare to the driver when your ride is completed.",
+        available: true
+      },
+      {
+        value: "online",
+        label: live ? "Pay online now" : "Pay online (test mode)",
+        description: live
+          ? "Pay securely with UPI, card or net banking through Razorpay."
+          : "Online payment is not switched on yet. Your booking is placed and the amount stays payable.",
+        available: true,
+        testMode: !live
+      }
+    ]
+  });
+}
 
 function getRazorpayClient() {
   const keyId = process.env.RAZORPAY_KEY_ID;
@@ -73,7 +102,17 @@ export async function createRazorpayOrder(req, res) {
     return res.status(400).json({ message: "bookingId is required." });
   }
 
-  const booking = await Booking.findOne({ bookingId }).populate("user", "name email phone");
+  if (!isOnlineCheckoutLive()) {
+    return res.status(503).json({
+      message:
+        "Online payment is switched off for testing. The booking is already placed and the amount is payable on completion.",
+      testMode: true
+    });
+  }
+
+  // Scope by owner: without this any signed-in user could open a checkout for
+  // someone else's booking and read that customer's contact details back.
+  const booking = await Booking.findOne({ bookingId, user: req.user._id }).populate("user", "name email phone");
   if (!booking) {
     return res.status(404).json({ message: "Booking not found." });
   }
@@ -142,7 +181,7 @@ export async function verifyRazorpayPayment(req, res) {
     return res.status(400).json({ message: "Missing Razorpay payment details." });
   }
 
-  const booking = await Booking.findOne({ bookingId });
+  const booking = await Booking.findOne({ bookingId, user: req.user._id });
   if (!booking) {
     return res.status(404).json({ message: "Booking not found." });
   }

@@ -10,8 +10,9 @@ import blogRoutes from "./routes/blogRoutes.js";
 import reviewRoutes from "./routes/reviewRoutes.js";
 import uploadRoutes from "./routes/uploadRoutes.js";
 import settingsRoutes from "./routes/settingsRoutes.js";
+import mediaRoutes from "./routes/mediaRoutes.js";
 import { connectDB, resolveMongoUri } from "./config/db.js";
-import { migrateStoredMediaToDataUrls } from "./utils/mediaMigration.js";
+import { migrateLocalMediaToDatabase } from "./utils/mediaMigration.js";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -24,7 +25,7 @@ let dbReady = false;
 let dbStatusMessage = "Database is connecting...";
 
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "25mb" }));
 app.use(morgan("dev"));
 app.use("/uploads", express.static(uploadsDir));
 app.get("/images/:fileName", (req, res) => {
@@ -76,6 +77,7 @@ app.use("/api/admin/blogs", blogRoutes);
 app.use("/api/admin/reviews", reviewRoutes);
 app.use("/api/admin/uploads", uploadRoutes);
 app.use("/api/admin/settings", settingsRoutes);
+app.use("/api/media", mediaRoutes);
 
 app.use((req, res, _next) => {
   res.status(404).json({
@@ -101,8 +103,19 @@ async function start() {
       dbReady = true;
       dbStatusMessage = "Database is ready.";
       console.log("Admin backend connected to MongoDB successfully.");
-      migrateStoredMediaToDataUrls()
-        .then(() => console.log("Admin backend media migration complete."))
+      migrateLocalMediaToDatabase()
+        .then((report) => {
+          console.log(
+            `Media migration complete. Moved ${report.movedLocalFiles} local file(s) and ` +
+              `${report.movedInlineImages} inline image(s) into the database, updated ${report.documentsUpdated} document(s).`
+          );
+          if (report.missingFiles.length) {
+            console.warn(
+              `${report.missingFiles.length} image file(s) could not be found on this machine and must be re-uploaded ` +
+                `from the admin site: ${report.missingFiles.join(", ")}`
+            );
+          }
+        })
         .catch((error) => console.error("Admin backend media migration failed:", error));
     })
     .catch((error) => {

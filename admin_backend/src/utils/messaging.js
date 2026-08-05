@@ -2,47 +2,54 @@ function buildGoogleMapsLink(query) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
+export function buildCoordinatesLink(lat, lng) {
+  if (typeof lat !== "number" || typeof lng !== "number") return "";
+  return `https://www.google.com/maps?q=${lat},${lng}`;
+}
+
 export function buildBookingTracking(booking) {
   const pickupLink = buildGoogleMapsLink(booking.pickup);
   const destinationLink = buildGoogleMapsLink(booking.destination);
   const routeLink = buildGoogleMapsLink(`${booking.pickup} to ${booking.destination}`);
+  const pickupPinLink = buildCoordinatesLink(booking.pickupLocation?.lat, booking.pickupLocation?.lng);
+  const liveLocationLink = buildCoordinatesLink(booking.liveLocation?.lat, booking.liveLocation?.lng);
 
   return {
     pickupLink,
     destinationLink,
     routeLink,
-    statusLabel: booking.status.replace(/_/g, " "),
+    pickupPinLink,
+    liveLocationLink,
+    statusLabel: String(booking.status || "").replace(/_/g, " "),
     etaMinutes: booking.estimatedTimeMinutes || 0
   };
 }
 
-export async function sendWhatsAppMessage({ to, body }) {
-  const accountSid = process.env.WHATSAPP_ACCOUNT_SID;
-  const authToken = process.env.WHATSAPP_AUTH_TOKEN;
-  const from = process.env.WHATSAPP_FROM_NUMBER;
+/**
+ * Providers need E.164. Indian numbers are usually stored as "98765 43210" or
+ * "+91 98765 43210", so normalise to a single canonical form before sending.
+ */
+export function normalizePhoneNumber(value = "") {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
 
-  if (!accountSid || !authToken || !from || !to) {
-    console.info("WhatsApp message skipped. Missing WhatsApp credentials or recipient.", { to, body });
-    return { sent: false, reason: "missing_credentials" };
+  const digits = raw.replace(/[^\d+]/g, "");
+  if (digits.startsWith("+")) return digits;
+
+  const bare = digits.replace(/\D/g, "");
+  if (!bare) return "";
+  if (bare.length === 10) return `+${process.env.DEFAULT_COUNTRY_CODE || "91"}${bare}`;
+  if (bare.length === 12 && bare.startsWith("91")) return `+${bare}`;
+  if (bare.length === 11 && bare.startsWith("0")) {
+    return `+${process.env.DEFAULT_COUNTRY_CODE || "91"}${bare.slice(1)}`;
   }
+  return `+${bare}`;
+}
 
-  const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString("base64")}`,
-      "Content-Type": "application/x-www-form-urlencoded"
-    },
-    body: new URLSearchParams({
-      From: `whatsapp:${from}`,
-      To: `whatsapp:${to}`,
-      Body: body
-    })
-  });
+export function getAdminWhatsAppNumber() {
+  return normalizePhoneNumber(process.env.ADMIN_WHATSAPP_NUMBER || process.env.ADMIN_PHONE || "");
+}
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`WhatsApp send failed: ${errorText}`);
-  }
-
-  return { sent: true };
+export function getAdminEmail() {
+  return String(process.env.ADMIN_ALERT_EMAIL || process.env.ADMIN_EMAIL || "").trim();
 }

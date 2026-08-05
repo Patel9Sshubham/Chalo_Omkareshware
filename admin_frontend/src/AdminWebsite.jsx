@@ -1,29 +1,40 @@
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import api from "./api/client";
 import { useAdminAuth } from "./context/AdminAuthContext";
 
-const MEDIA_ORIGIN =
-  import.meta.env.VITE_MEDIA_ORIGIN ||
-  (import.meta.env.DEV ? "http://localhost:4001" : "");
-
+/**
+ * Every media reference is resolved to a same-origin path so it travels through
+ * the Vite proxy in development and through the reverse proxy in production.
+ * Absolute `http://127.0.0.1:4001/...` values written by older builds only ever
+ * worked on the machine that performed the upload, so they are rewritten here.
+ */
 function resolveMediaSrc(src = "") {
-  if (!src) return "";
-  if (/^(https?:|data:|blob:)/i.test(src)) return src;
-  if (src.startsWith("uploads/")) {
-    return `${MEDIA_ORIGIN}/${src}`;
+  const text = String(src || "").trim();
+  if (!text) return "";
+  if (text.startsWith("/api/media/")) return text;
+  if (/^(data:|blob:)/i.test(text)) return text;
+
+  if (/^https?:/i.test(text)) {
+    try {
+      const parsed = new URL(text);
+      if (parsed.pathname.startsWith("/api/media/")) return parsed.pathname;
+      if (parsed.pathname.startsWith("/uploads/")) return parsed.pathname;
+    } catch {
+      return text;
+    }
+    return text;
   }
-  if (src.startsWith("/uploads/")) {
-    return `${MEDIA_ORIGIN}${src}`;
-  }
-  if (src.startsWith("/images/")) return "";
-  return src;
+
+  if (text.startsWith("uploads/")) return `/${text}`;
+  if (text.startsWith("/uploads/")) return text;
+  if (text.startsWith("/images/")) return "";
+  return text;
 }
 
 function pickBestMediaSrc(values = []) {
   const normalized = values.flat().map((value) => resolveMediaSrc(value)).filter(Boolean);
-  const usable = normalized.filter((value) => /\/uploads\//i.test(value) || /^(https?:|data:|blob:)/i.test(value));
-  return usable[0] || "";
+  return normalized[0] || "";
 }
 
 function MediaThumb({ src, alt, emptyLabel = "No image found", className = "" }) {
@@ -71,7 +82,7 @@ async function uploadImageToServer(file, prefix) {
     dataUrl,
     filename: `${prefix}-${file.name || "image"}`
   });
-  return data.dataUrl || data.absoluteUrl || data.url;
+  return data.url;
 }
 
 function ListingSection({ title, description, children }) {
@@ -118,7 +129,9 @@ function Shell({ children }) {
     "/users": "Users",
     "/drivers": "Drivers",
     "/bookings": "Bookings",
+    "/tables": "Table Bookings",
     "/payments": "Payments",
+    "/messages": "Message Outbox",
     "/tickets": "Support Tickets",
     "/listings": "Listings",
     "/settings": "Settings"
@@ -148,15 +161,11 @@ function Shell({ children }) {
           </>
         ) : null}
         <nav className="side-nav">
-          <Link to="/dashboard">Dashboard</Link>
-          <Link to="/pricing">Price Management</Link>
-          <Link to="/users">Users</Link>
-          <Link to="/drivers">Drivers</Link>
-          <Link to="/bookings">Bookings</Link>
-          <Link to="/payments">Payments</Link>
-          <Link to="/tickets">Support Tickets</Link>
-          <Link to="/listings">Listings</Link>
-          <Link to="/settings">Settings</Link>
+          {Object.entries(pageTitleMap).map(([path, label]) => (
+            <NavLink key={path} to={path} className={({ isActive }) => (isActive ? "active" : undefined)}>
+              {label}
+            </NavLink>
+          ))}
         </nav>
         {user ? (
           <button className="logout-button" onClick={logout}>
@@ -492,6 +501,11 @@ function DashboardPage({ view = "dashboard" }) {
   const [blogs, setBlogs] = useState([]);
   const [pricing, setPricing] = useState(null);
   const [listings, setListings] = useState([]);
+  const [tableBookings, setTableBookings] = useState([]);
+  const [messageLog, setMessageLog] = useState({ messages: [], summary: {} });
+  const [channels, setChannels] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [listingModalOpen, setListingModalOpen] = useState(false);
   const [listingModalMode, setListingModalMode] = useState("create");
   const [editingListingId, setEditingListingId] = useState(null);
@@ -554,6 +568,29 @@ function DashboardPage({ view = "dashboard" }) {
     metaDescription: ""
   });
 
+  /**
+   * Wraps every write so a rejected request surfaces in the UI instead of
+   * disappearing into an unhandled promise rejection. Silent failures here were
+   * why listings appeared to save from the admin site but never reached the
+   * database or the user website.
+   */
+  const runAction = async (action, { success = "", failure = "Action failed." } = {}) => {
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const result = await action();
+      if (success) {
+        setFeedback({ type: "success", message: success });
+      }
+      return result;
+    } catch (error) {
+      setFeedback({ type: "error", message: getApiErrorMessage(error, failure) });
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const loadAll = async () => {
     const [summaryRes, usersRes, driversRes, bookingsRes, listingsRes] = await Promise.all([
       api.get("/admin/dashboard/summary"),
@@ -577,6 +614,14 @@ function DashboardPage({ view = "dashboard" }) {
       api.get("/admin/pricing")
     ]);
     const [blogsRes, reviewsRes] = await Promise.all([api.get("/admin/blogs"), api.get("/admin/reviews")]);
+    const [tableBookingsRes, messagesRes, channelsRes] = await Promise.all([
+      api.get("/admin/dashboard/table-bookings"),
+      api.get("/admin/dashboard/messages"),
+      api.get("/admin/dashboard/channels")
+    ]);
+    setTableBookings(tableBookingsRes.data.tableBookings || []);
+    setMessageLog(messagesRes.data || { messages: [], summary: {} });
+    setChannels(channelsRes.data.channels || null);
     setPayments(paymentsRes.data.payments);
     setNotifications(notificationsRes.data.notifications);
     setTickets(ticketsRes.data.tickets);
@@ -592,7 +637,9 @@ function DashboardPage({ view = "dashboard" }) {
 
   useEffect(() => {
     if (auth.user) {
-      loadAll();
+      loadAll().catch((error) => {
+        setFeedback({ type: "error", message: getApiErrorMessage(error, "Unable to load admin data.") });
+      });
     }
   }, [auth.user]);
 
@@ -630,7 +677,7 @@ function DashboardPage({ view = "dashboard" }) {
       dataUrl,
       filename: `${prefix}-${file.name || "image"}`
     });
-    return data.absoluteUrl || data.url;
+    return data.url;
   };
 
   const resetListingForm = () => {
@@ -715,11 +762,32 @@ function DashboardPage({ view = "dashboard" }) {
       nearbyTemples: splitList(listingForm.nearbyTemples),
       menuHighlights: splitList(listingForm.menuHighlights)
     };
-    if (editingListingId) {
-      await api.put(`/admin/listings/${editingListingId}`, payload);
-    } else {
-      await api.post("/admin/listings", payload);
+    if (!String(payload.name || "").trim()) {
+      setFeedback({ type: "error", message: "Listing name is required." });
+      return;
     }
+
+    const saved = await runAction(
+      async () => {
+        if (editingListingId) {
+          await api.put(`/admin/listings/${editingListingId}`, payload);
+        } else {
+          await api.post("/admin/listings", payload);
+        }
+        return true;
+      },
+      {
+        success: editingListingId
+          ? `"${payload.name}" updated and live on the user website.`
+          : `"${payload.name}" published to the user website.`,
+        failure: "Could not save this listing."
+      }
+    );
+
+    if (!saved) {
+      return;
+    }
+
     resetListingForm();
     closeListingModal();
     await loadAll();
@@ -731,11 +799,30 @@ function DashboardPage({ view = "dashboard" }) {
       ...blogForm,
       tags: splitList(blogForm.tags)
     };
-    if (editingBlogId) {
-      await api.put(`/admin/blogs/${editingBlogId}`, payload);
-    } else {
-      await api.post("/admin/blogs", payload);
+    if (!String(payload.title || "").trim()) {
+      setFeedback({ type: "error", message: "Blog title is required." });
+      return;
     }
+
+    const saved = await runAction(
+      async () => {
+        if (editingBlogId) {
+          await api.put(`/admin/blogs/${editingBlogId}`, payload);
+        } else {
+          await api.post("/admin/blogs", payload);
+        }
+        return true;
+      },
+      {
+        success: editingBlogId ? "Blog post updated." : "Blog post published.",
+        failure: "Could not save this blog post."
+      }
+    );
+
+    if (!saved) {
+      return;
+    }
+
     setBlogForm({
       title: "",
       slug: "",
@@ -754,12 +841,18 @@ function DashboardPage({ view = "dashboard" }) {
   };
 
   const updateBlog = async (id, payload) => {
-    await api.put(`/admin/blogs/${id}`, payload);
+    await runAction(() => api.put(`/admin/blogs/${id}`, payload), {
+      success: "Blog post updated.",
+      failure: "Could not update this blog post."
+    });
     await loadAll();
   };
 
   const deleteBlog = async (id) => {
-    await api.delete(`/admin/blogs/${id}`);
+    await runAction(() => api.delete(`/admin/blogs/${id}`), {
+      success: "Blog post deleted.",
+      failure: "Could not delete this blog post."
+    });
     await loadAll();
   };
 
@@ -829,56 +922,114 @@ function DashboardPage({ view = "dashboard" }) {
   };
 
   const updateReview = async (id, status) => {
-    await api.patch(`/admin/reviews/${id}`, {
-      status,
-      adminReply: reviewReplies[id] ?? ""
-    });
+    await runAction(
+      () =>
+        api.patch(`/admin/reviews/${id}`, {
+          status,
+          adminReply: reviewReplies[id] ?? ""
+        }),
+      { success: `Review ${status}.`, failure: "Could not update this review." }
+    );
     await loadAll();
   };
 
   const saveReviewReply = async (id) => {
-    await api.patch(`/admin/reviews/${id}`, {
-      adminReply: reviewReplies[id] ?? ""
-    });
+    await runAction(
+      () =>
+        api.patch(`/admin/reviews/${id}`, {
+          adminReply: reviewReplies[id] ?? ""
+        }),
+      { success: "Reply saved.", failure: "Could not save this reply." }
+    );
     await loadAll();
   };
 
   const deleteReview = async (id) => {
-    await api.delete(`/admin/reviews/${id}`);
+    await runAction(() => api.delete(`/admin/reviews/${id}`), {
+      success: "Review deleted.",
+      failure: "Could not delete this review."
+    });
+    await loadAll();
+  };
+
+  const updateTableBooking = async (id, status) => {
+    await runAction(() => api.patch(`/admin/dashboard/table-bookings/${id}`, { status }), {
+      success: `Table booking marked as ${status}.`,
+      failure: "Could not update this table booking."
+    });
     await loadAll();
   };
 
   const updateBooking = async (id, status) => {
-    await api.patch(`/admin/dashboard/bookings/${id}`, { status });
+    await runAction(() => api.patch(`/admin/dashboard/bookings/${id}`, { status }), {
+      success: `Booking marked as ${String(status).replace(/_/g, " ")}.`,
+      failure: "Could not update this booking."
+    });
     await loadAll();
   };
 
+  /**
+   * Issues a fresh driver password. When no delivery channel is configured the
+   * API hands the password back so the admin can pass it on manually.
+   */
+  const sendDriverPassword = async (id, name) => {
+    const result = await runAction(() => api.post(`/admin/dashboard/drivers/${id}/password`), {
+      failure: "Could not issue a password for this driver."
+    });
+
+    if (!result) return;
+
+    const { delivered = [], password, message } = result.data || {};
+    setFeedback({
+      type: delivered.length ? "success" : "error",
+      message: password
+        ? `${message} Password for ${name}: ${password}`
+        : `${message} (${name})`
+    });
+  };
+
   const updateDriver = async (id, status) => {
-    await api.patch(`/admin/dashboard/drivers/${id}`, { status });
+    await runAction(() => api.patch(`/admin/dashboard/drivers/${id}`, { status }), {
+      success: `Driver marked as ${String(status).replace(/_/g, " ")}.`,
+      failure: "Could not update this driver."
+    });
     await loadAll();
   };
 
   const toggleFeatured = async (item) => {
     const { _id, createdAt, updatedAt, __v, ...rest } = item;
-    await api.put(`/admin/listings/${item._id}`, { ...rest, featured: !item.featured });
+    await runAction(() => api.put(`/admin/listings/${item._id}`, { ...rest, featured: !item.featured }), {
+      success: item.featured ? `"${item.name}" removed from featured.` : `"${item.name}" marked as featured.`,
+      failure: "Could not update this listing."
+    });
     await loadAll();
   };
 
   const deleteListing = async (id) => {
-    await api.delete(`/admin/listings/${id}`);
+    await runAction(() => api.delete(`/admin/listings/${id}`), {
+      success: "Listing deleted.",
+      failure: "Could not delete this listing."
+    });
     await loadAll();
   };
 
   const updatePricing = async (payload) => {
-    await api.put("/admin/pricing", payload);
+    await runAction(() => api.put("/admin/pricing", payload), {
+      success: "Pricing updated.",
+      failure: "Could not update pricing."
+    });
     await loadAll();
   };
 
   const updateTicket = async (id, status, adminNote) => {
-    await api.patch(`/admin/dashboard/tickets/${id}`, {
-      status,
-      adminNote: adminNote || ""
-    });
+    await runAction(
+      () =>
+        api.patch(`/admin/dashboard/tickets/${id}`, {
+          status,
+          adminNote: adminNote || ""
+        }),
+      { success: "Support ticket updated.", failure: "Could not update this ticket." }
+    );
     setTicketNotes((current) => ({ ...current, [id]: "" }));
     await loadAll();
   };
@@ -895,6 +1046,15 @@ function DashboardPage({ view = "dashboard" }) {
 
   return (
     <Shell>
+      {feedback ? (
+        <div className={`admin-feedback admin-feedback-${feedback.type}`} role="status">
+          <span>{feedback.message}</span>
+          <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss message">
+            &times;
+          </button>
+        </div>
+      ) : null}
+      {busy ? <div className="admin-busy-bar" role="progressbar" aria-label="Saving" /> : null}
       {show("pricing") ? (
       <section className="section-block" id="pricing">
         <div className="section-head">
@@ -1420,6 +1580,124 @@ function DashboardPage({ view = "dashboard" }) {
       </section>
       ) : null}
 
+      {show("tables") ? (
+      <section className="section-block" id="tables">
+        <div className="section-head">
+          <div>
+            <span className="eyebrow">Restaurant Tables</span>
+            <h3>Table reservations</h3>
+            <p>Confirm or decline table bookings made from the restaurant pages.</p>
+          </div>
+          <div className="section-head-actions">
+            <span className="listing-count">{tableBookings.length} bookings</span>
+          </div>
+        </div>
+        <div className="table-list">
+          {tableBookings.map((item) => (
+            <article className="list-row" key={item._id}>
+              <div>
+                <strong>
+                  {item.bookingId} | {item.restaurantName}
+                </strong>
+                <p>
+                  {item.guests} guest(s) on {item.bookingDate} at {item.bookingTime}
+                  {item.totalAmount ? ` | Est. Rs ${item.totalAmount}` : ""} |{" "}
+                  {item.paymentChoice === "online" ? "Online" : "Pay at restaurant"}
+                </p>
+                <span>
+                  {item.guestName} - {item.guestPhone}
+                  {item.notes ? ` - ${item.notes}` : ""}
+                </span>
+              </div>
+              <div className="table-actions">
+                <span className="status-pill">{item.status}</span>
+                <button className="mini-button" onClick={() => updateTableBooking(item._id, "confirmed")} type="button">
+                  Confirm
+                </button>
+                <button className="mini-button" onClick={() => updateTableBooking(item._id, "seated")} type="button">
+                  Seated
+                </button>
+                <button className="mini-button" onClick={() => updateTableBooking(item._id, "completed")} type="button">
+                  Complete
+                </button>
+                <button className="mini-button danger" onClick={() => updateTableBooking(item._id, "cancelled")} type="button">
+                  Cancel
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+      ) : null}
+
+      {show("messages") ? (
+      <section className="section-block" id="messages">
+        <div className="section-head">
+          <div>
+            <span className="eyebrow">Notifications</span>
+            <h3>Message outbox</h3>
+            <p>
+              Every notification the platform tried to send on WhatsApp, SMS and email. Entries marked{" "}
+              <strong>simulated</strong> were not delivered because that channel has no provider credentials yet.
+            </p>
+          </div>
+          <div className="section-head-actions">
+            {["sent", "simulated", "failed", "skipped"].map((key) =>
+              messageLog.summary?.[key] ? (
+                <span className="listing-count" key={key}>
+                  {messageLog.summary[key]} {key}
+                </span>
+              ) : null
+            )}
+          </div>
+        </div>
+
+        <div className="channel-grid">
+          {["whatsapp", "sms", "email"].map((key) => {
+            const info = channels?.[key];
+            const state = !info?.enabled ? "off" : info.configured ? "live" : "simulated";
+            return (
+              <article className={`channel-card channel-${state}`} key={key}>
+                <span>{key}</span>
+                <strong>
+                  {state === "live" ? "Delivering" : state === "simulated" ? "Simulated" : "Turned off"}
+                </strong>
+                <p>
+                  {state === "live"
+                    ? `Messages are being delivered${info.provider ? ` via ${info.provider}` : ""}.`
+                    : state === "simulated"
+                      ? "Add provider credentials to start delivering."
+                      : "Not included in NOTIFY_CHANNELS."}
+                </p>
+              </article>
+            );
+          })}
+        </div>
+
+        <div className="table-list">
+          {(messageLog.messages || []).map((item) => (
+            <article className="list-row message-row" key={item._id}>
+              <div>
+                <strong>
+                  <span className={`channel-tag channel-tag-${item.channel}`}>{item.channel}</span>
+                  {item.event.replace(/_/g, " ")} &rarr; {item.audience}
+                </strong>
+                {item.subject ? <p className="message-subject">{item.subject}</p> : null}
+                <p className="message-body">{item.body}</p>
+                <span>
+                  {item.to || "no recipient"}
+                  {item.bookingId ? ` | ${item.bookingId}` : ""}
+                  {item.provider ? ` | ${item.provider}` : ""}
+                  {item.reason ? ` | ${item.reason}` : ""}
+                </span>
+              </div>
+              <span className={`status-pill message-status-${item.status}`}>{item.status}</span>
+            </article>
+          ))}
+        </div>
+      </section>
+      ) : null}
+
       {show("users") ? (
       <section className="section-block" id="users">
         <div className="section-head">
@@ -1457,10 +1735,11 @@ function DashboardPage({ view = "dashboard" }) {
                 <div>
                   <strong>{item.name}</strong>
                   <p>
-                    {item.email} | {item.vehicleType} | {item.vehicleNumber}
+                    {item.mobile} | {item.email} | {item.vehicleType} | {item.vehicleNumber}
                   </p>
                   <span>
-                    Status: {item.status} | Rating: {item.rating} | Rides: {item.totalRides}
+                    Status: {item.status} | Rating: {item.rating} | Rides: {item.totalRides} | Login password:{" "}
+                    {item.passwordUpdatedAt ? "set" : "not set"}
                   </span>
                 </div>
                 <div className="table-actions">
@@ -1472,6 +1751,9 @@ function DashboardPage({ view = "dashboard" }) {
                   </button>
                   <button className="mini-button" type="button" onClick={() => updateDriver(item._id, "active")}>
                     Activate
+                  </button>
+                  <button className="mini-button" type="button" onClick={() => sendDriverPassword(item._id, item.name)}>
+                    Send password
                   </button>
                   <button className="mini-button danger" type="button" onClick={() => updateDriver(item._id, "rejected")}>
                     Reject
@@ -1846,7 +2128,9 @@ function AdminWebsite() {
       <Route path="/users" element={<DashboardPage view="users" />} />
       <Route path="/drivers" element={<DashboardPage view="drivers" />} />
       <Route path="/bookings" element={<DashboardPage view="bookings" />} />
+      <Route path="/tables" element={<DashboardPage view="tables" />} />
       <Route path="/payments" element={<DashboardPage view="payments" />} />
+      <Route path="/messages" element={<DashboardPage view="messages" />} />
       <Route path="/tickets" element={<DashboardPage view="tickets" />} />
       <Route path="/listings" element={<DashboardPage view="listings" />} />
       <Route path="/settings" element={<SettingsPage />} />

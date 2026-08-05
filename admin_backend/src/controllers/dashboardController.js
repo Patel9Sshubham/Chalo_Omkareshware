@@ -6,7 +6,12 @@ import Payment from "../models/Payment.js";
 import Notification from "../models/Notification.js";
 import SupportTicket from "../models/SupportTicket.js";
 import Review from "../models/Review.js";
-import { buildBookingTracking, sendWhatsAppMessage } from "../utils/messaging.js";
+import TableBooking from "../models/TableBooking.js";
+import MessageLog from "../models/MessageLog.js";
+import bcrypt from "bcryptjs";
+import crypto from "crypto";
+import { buildBookingTracking, getAdminEmail, getAdminWhatsAppNumber } from "../utils/messaging.js";
+import { getChannelStatus, notify, notifyAll } from "../utils/notify.js";
 
 export async function summary(req, res) {
   const [
@@ -44,6 +49,11 @@ export async function summary(req, res) {
       SupportTicket.countDocuments({ status: { $in: ["open", "in_progress"] } })
     ]);
 
+  const [tableBookings, pendingTableBookings] = await Promise.all([
+    TableBooking.countDocuments(),
+    TableBooking.countDocuments({ status: "pending" })
+  ]);
+
   const monthlyRevenue = await Payment.aggregate([
     { $match: { status: "paid", createdAt: { $gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) } } },
     { $group: { _id: null, total: { $sum: "$amount" } } }
@@ -64,6 +74,8 @@ export async function summary(req, res) {
       reviews: reviewCount,
       pendingReviews,
       pendingBookings,
+      tableBookings,
+      pendingTableBookings,
       dailyRevenue: 0,
       monthlyRevenue: monthlyRevenue[0]?.total || 0,
       totalRevenue: paidPayments[0]?.total || 0,
@@ -132,26 +144,45 @@ export async function updateBookingStatus(req, res) {
     user: booking.user._id
   });
 
-  if (booking.driverContact && ["driver_assigned", "driver_reached", "ride_started", "ride_completed"].includes(normalizedStatus)) {
-    const message =
-      `Ride update for ${booking.bookingId}\n` +
-      `Status: ${tracking.statusLabel}\n` +
-      `Pickup: ${booking.pickup}\n` +
-      `Destination: ${booking.destination}\n` +
-      `Route: ${tracking.routeLink}`;
-    await sendWhatsAppMessage({ to: booking.driverContact, body: message });
-  }
+  const driverStatuses = ["driver_assigned", "driver_reached", "ride_started", "ride_completed"];
+  const riderStatuses = [...driverStatuses, "payment_settled"];
+  const liveLocationLink = tracking.liveLocationLink || tracking.pickupPinLink;
 
-  if (booking.user?.phone && ["driver_assigned", "driver_reached", "ride_started", "ride_completed", "payment_settled"].includes(normalizedStatus)) {
-    const riderMessage =
-      `Your booking ${booking.bookingId} is now ${tracking.statusLabel}.\n` +
-      `Driver: ${booking.driverName || "Assigned"}\n` +
-      `Vehicle: ${booking.driverVehicleNumber || "Pending"}\n` +
-      `Pickup: ${booking.pickup}\n` +
-      `Destination: ${booking.destination}\n` +
-      `Track route: ${tracking.routeLink}`;
-    await sendWhatsAppMessage({ to: booking.user.phone, body: riderMessage });
-  }
+  await notifyAll([
+    booking.driverContact &&
+      driverStatuses.includes(normalizedStatus) && {
+        audience: "driver",
+        event: "booking_status_changed",
+        bookingId: booking.bookingId,
+        phone: booking.driverContact,
+        subject: `Ride update - ${booking.bookingId}`,
+        body:
+          `Ride update for ${booking.bookingId}\n` +
+          `Status: ${tracking.statusLabel}\n` +
+          `Pickup: ${booking.pickup}\n` +
+          `Destination: ${booking.destination}\n` +
+          (liveLocationLink ? `Customer location: ${liveLocationLink}\n` : "") +
+          `Route: ${tracking.routeLink}`
+      },
+    riderStatuses.includes(normalizedStatus) && {
+      audience: "user",
+      event: "booking_status_changed",
+      bookingId: booking.bookingId,
+      phone: booking.user?.phone,
+      email: booking.user?.email,
+      subject: `Your ride is ${tracking.statusLabel} - ${booking.bookingId}`,
+      smsBody:
+        `Booking ${booking.bookingId} is now ${tracking.statusLabel}. ` +
+        `Driver ${booking.driverName || "assigned"} ${booking.driverContact || ""} ${booking.driverVehicleNumber || ""}`.trim(),
+      body:
+        `Your booking ${booking.bookingId} is now ${tracking.statusLabel}.\n` +
+        `Driver: ${booking.driverName || "Assigned"}\n` +
+        `Vehicle: ${booking.driverVehicleNumber || "Pending"}\n` +
+        `Pickup: ${booking.pickup}\n` +
+        `Destination: ${booking.destination}\n` +
+        `Track route: ${tracking.routeLink}`
+    }
+  ]);
 
   res.json({ booking });
 }
@@ -200,6 +231,69 @@ export async function getPayments(req, res) {
   res.json({ payments });
 }
 
+export async function getTableBookings(req, res) {
+  const tableBookings = await TableBooking.find()
+    .populate("user", "name email phone")
+    .sort({ createdAt: -1 });
+  res.json({ tableBookings });
+}
+
+const TABLE_BOOKING_STATUSES = ["pending", "confirmed", "seated", "completed", "cancelled"];
+
+export async function updateTableBookingStatus(req, res) {
+  const { status } = req.body;
+
+  if (!TABLE_BOOKING_STATUSES.includes(status)) {
+    return res.status(400).json({ message: "Invalid table booking status." });
+  }
+
+  const booking = await TableBooking.findById(req.params.id);
+  if (!booking) {
+    return res.status(404).json({ message: "Table booking not found." });
+  }
+
+  booking.status = status;
+  await booking.save();
+
+  await Notification.create({
+    audience: "user",
+    type: "table_booking_status_changed",
+    title: "Table Booking Update",
+    message: `Your table booking ${booking.bookingId} at ${booking.restaurantName} is now ${status}.`,
+    user: booking.user
+  });
+
+  const guest = await User.findById(booking.user).select("email").lean();
+
+  await notify({
+    audience: "user",
+    event: "table_booking_status_changed",
+    bookingId: booking.bookingId,
+    phone: booking.guestPhone,
+    email: guest?.email,
+    subject: `Table booking ${status} - ${booking.bookingId}`,
+    body:
+      `Your table booking ${booking.bookingId} at ${booking.restaurantName} is now ${status}.\n` +
+      `When: ${booking.guests} guest(s) on ${booking.bookingDate} at ${booking.bookingTime}.`
+  });
+
+  res.json({ booking });
+}
+
+/**
+ * Read-only view of every WhatsApp message the platform tried to send. Messages
+ * recorded as "simulated" are the ones that had no provider credentials, which
+ * makes the notification flow reviewable before Twilio is connected.
+ */
+export async function getMessageLog(req, res) {
+  const messages = await MessageLog.find().sort({ createdAt: -1 }).limit(100);
+
+  const counts = await MessageLog.aggregate([{ $group: { _id: "$status", n: { $sum: 1 } } }]);
+  const summary = counts.reduce((acc, item) => ({ ...acc, [item._id]: item.n }), {});
+
+  res.json({ messages, summary });
+}
+
 export async function updateDriverStatus(req, res) {
   const { status } = req.body;
   const allowed = ["pending", "under_review", "approved", "rejected", "active"];
@@ -207,7 +301,7 @@ export async function updateDriverStatus(req, res) {
     return res.status(400).json({ message: "Invalid driver status." });
   }
 
-  const driver = await Driver.findByIdAndUpdate(req.params.id, { status }, { new: true });
+  const driver = await Driver.findByIdAndUpdate(req.params.id, { status }, { new: true }).select("+password");
   if (!driver) {
     return res.status(404).json({ message: "Driver not found." });
   }
@@ -220,5 +314,90 @@ export async function updateDriverStatus(req, res) {
     driver: driver._id
   });
 
-  res.json({ driver });
+  const approved = ["approved", "active"].includes(status);
+  const canSignIn = approved && Boolean(driver.password);
+
+  await notify({
+    audience: "driver",
+    event: "driver_status_changed",
+    phone: driver.mobile,
+    email: driver.email,
+    subject: `Driver account ${status.replace(/_/g, " ")}`,
+    body:
+      `Hi ${driver.name}, your Chalo Omkareshwar driver account is now ${status.replace(/_/g, " ")}.\n` +
+      (canSignIn
+        ? `Sign in at the driver login with your mobile number ${driver.mobile} and your password.`
+        : approved
+          ? `Ask the admin to send you a login password before signing in.`
+          : `We will notify you as soon as the review is complete.`)
+  });
+
+  res.json({ driver: { ...driver.toObject(), password: undefined } });
+}
+
+function generateTemporaryPassword() {
+  // Ambiguous characters are left out so the password survives being read off a
+  // phone screen and typed back in.
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = crypto.randomBytes(12);
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
+}
+
+/**
+ * Issues a fresh login password for a driver and delivers it over every
+ * configured channel. Used both for drivers who registered before passwords
+ * existed and for ordinary "I forgot my password" requests.
+ */
+export async function sendDriverPassword(req, res) {
+  const driver = await Driver.findById(req.params.id);
+  if (!driver) {
+    return res.status(404).json({ message: "Driver not found." });
+  }
+
+  if (!driver.mobile && !driver.email) {
+    return res.status(400).json({ message: "This driver has no mobile number or email to send a password to." });
+  }
+
+  const password = generateTemporaryPassword();
+  driver.password = await bcrypt.hash(password, 10);
+  driver.passwordUpdatedAt = new Date();
+  await driver.save();
+
+  const results = await notify({
+    audience: "driver",
+    event: "driver_password_issued",
+    phone: driver.mobile,
+    email: driver.email,
+    subject: "Your Chalo Omkareshwar driver password",
+    body:
+      `Hi ${driver.name}, here are your driver login details for Chalo Omkareshwar.\n\n` +
+      `Mobile: ${driver.mobile}\n` +
+      `Password: ${password}\n\n` +
+      `Sign in at the driver login page and change this password from your dashboard.`
+  });
+
+  const delivered = results.filter((result) => result.status === "sent").map((result) => result.channel);
+  const simulated = results.filter((result) => result.status === "simulated").map((result) => result.channel);
+
+  res.json({
+    success: true,
+    delivered,
+    simulated,
+    // Returned only when nothing could actually be delivered, so the admin can
+    // still pass the password on by hand while providers are unconfigured.
+    password: delivered.length ? undefined : password,
+    message: delivered.length
+      ? `Password sent to the driver over: ${delivered.join(", ")}.`
+      : `No channel is configured yet, so nothing was delivered. Share this password with the driver manually.`
+  });
+}
+
+export async function getChannels(_req, res) {
+  res.json({
+    channels: getChannelStatus(),
+    adminContacts: {
+      whatsapp: getAdminWhatsAppNumber() || null,
+      email: getAdminEmail() || null
+    }
+  });
 }

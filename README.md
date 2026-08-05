@@ -60,6 +60,20 @@ cd admin_frontend && npm start
 The default admin credentials are read from `backend/.env` and `admin_backend/.env`.
 Check the `ADMIN_EMAIL` and `ADMIN_PASSWORD` values in those files before logging in.
 
+## Images
+
+Images uploaded from the admin website are stored **inside MongoDB** and served by both
+backends from `/api/media/<id>`.
+
+This matters when more than one person runs the project: the admin site and the user site are
+separate processes that share one database. An image written to a local `uploads/` folder is
+only readable on the machine that uploaded it, so it appears broken to everyone else. Keeping
+the bytes in the shared database is what makes an uploaded image visible on the user website.
+
+On startup the admin backend migrates any older `uploads/`-based references it can still find on
+disk. Files that were uploaded from a different machine cannot be recovered and are logged by
+name — re-upload those from the admin site.
+
 ## What is included
 
 - Responsive user website

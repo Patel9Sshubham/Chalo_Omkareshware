@@ -11,6 +11,10 @@ const driverSchema = new mongoose.Schema(
     licenseNumber: { type: String, required: true },
     aadharNumber: { type: String, required: true },
     experienceYears: { type: Number, default: 0 },
+    // Drivers sign in with mobile + password. Older records predate this field,
+    // so it stays optional and the admin can issue a password for them.
+    password: { type: String, default: "", select: false },
+    passwordUpdatedAt: { type: Date, default: null },
     documents: {
       driverPhoto: { type: String, default: "" },
       licenseCopy: { type: String, default: "" },

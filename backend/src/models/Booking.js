@@ -14,12 +14,29 @@ const bookingSchema = new mongoose.Schema(
     bookingDate: { type: String, default: "" },
     bookingTime: { type: String, default: "" },
     notes: { type: String, default: "" },
+    // Where the rider actually was when the ride was requested.
+    pickupLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      accuracy: { type: Number, default: null },
+      capturedAt: { type: Date, default: null }
+    },
+    // Latest position reported by the rider's browser while the ride is active.
+    liveLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      accuracy: { type: Number, default: null },
+      updatedAt: { type: Date, default: null }
+    },
+    customerName: { type: String, default: "" },
+    customerPhone: { type: String, default: "" },
     baseFare: { type: Number, default: 0 },
     distanceFare: { type: Number, default: 0 },
     convenienceFee: { type: Number, default: 0 },
     taxes: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
     paymentMethod: { type: String, enum: ["razorpay", "upi", "gpay", "phonepe", "paytm", "card", "netbanking", "cash"], default: "cash" },
+    paymentChoice: { type: String, enum: ["cash", "online"], default: "cash" },
     paymentStatus: { type: String, enum: ["pending", "paid", "failed", "refunded", "partially_refunded"], default: "pending" },
     status: {
       type: String,

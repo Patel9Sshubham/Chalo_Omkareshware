@@ -5,24 +5,74 @@ import driverApi from "./api/driverClient";
 import { useAuth } from "./context/AuthContext";
 import { useDriverAuth } from "./context/DriverAuthContext";
 
-const MEDIA_ORIGIN =
-  import.meta.env.VITE_MEDIA_ORIGIN ||
-  (import.meta.env.DEV ? "http://localhost:4000" : "");
-
+/**
+ * Images uploaded from the admin site are stored in the shared database and
+ * served from `/api/media/<id>`, which reaches the user backend through the same
+ * proxy the rest of the API uses. Legacy values that hard-coded an admin-backend
+ * host (`http://127.0.0.1:4001/uploads/...`) are rewritten to a relative path so
+ * they no longer depend on the machine that performed the upload.
+ */
 function resolveMediaSrc(src = "") {
-  if (!src) return "";
-  if (/^(https?:|data:|blob:)/i.test(src)) return src;
-  if (src.startsWith("/uploads/")) {
-    return `${MEDIA_ORIGIN}${src}`;
+  const text = String(src || "").trim();
+  if (!text) return "";
+  if (text.startsWith("/api/media/")) return text;
+  if (/^(data:|blob:)/i.test(text)) return text;
+
+  if (/^https?:/i.test(text)) {
+    try {
+      const parsed = new URL(text);
+      if (parsed.pathname.startsWith("/api/media/")) return parsed.pathname;
+      if (parsed.pathname.startsWith("/uploads/")) return parsed.pathname;
+    } catch {
+      return text;
+    }
+    return text;
   }
-  if (src.startsWith("/images/")) return "";
-  return src;
+
+  if (text.startsWith("uploads/")) return `/${text}`;
+  if (text.startsWith("/uploads/")) return text;
+  if (text.startsWith("/images/")) return "";
+  return text;
 }
 
 function pickBestMediaSrc(values = []) {
   const normalized = values.flat().map((value) => resolveMediaSrc(value)).filter(Boolean);
-  const usable = normalized.filter((value) => /\/uploads\//i.test(value) || /^(https?:|data:|blob:)/i.test(value));
-  return usable[0] || "";
+  return normalized[0] || "";
+}
+
+function initialsFor(name = "") {
+  const words = String(name).trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "CO";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
+
+/**
+ * Renders listing media with a branded placeholder for both cases that used to
+ * leave a hole in the layout: no image saved at all, and an image reference that
+ * no longer resolves (for example an upload made before images were stored in
+ * the shared database).
+ */
+function ListingImage({ sources = [], alt = "", className = "", label = "" }) {
+  const src = pickBestMediaSrc(sources);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div className={`media-placeholder ${className}`.trim()} role="img" aria-label={alt || "No image available"}>
+        <span className="media-placeholder-initials">{initialsFor(label || alt)}</span>
+        <span className="media-placeholder-text">Image coming soon</span>
+      </div>
+    );
+  }
+
+  return (
+    <img className={className} src={src} alt={alt} loading="lazy" onError={() => setFailed(true)} />
+  );
 }
 
 const navGroups = [
@@ -232,7 +282,7 @@ function NavDropdown({ label, items }) {
       <div className="nav-dropdown-label">{label}</div>
       <div className="nav-dropdown-menu">
         {items.map((item) => (
-          <Link key={item.href} to={item.href}>
+          <Link key={`${item.label}-${item.href}`} to={item.href}>
             {item.label}
           </Link>
         ))}
@@ -299,7 +349,7 @@ function ResponsiveNavMenu({ navGroups, openGroup, setOpenGroup, onNavigate, mob
               onMouseLeave={mobile ? undefined : () => handleClose(group.label)}
             >
               {group.items.map((item) => (
-                <Link key={item.href} to={item.href} onClick={onNavigate}>
+                <Link key={`${item.label}-${item.href}`} to={item.href} onClick={onNavigate}>
                   {item.label}
                 </Link>
               ))}
@@ -346,7 +396,7 @@ function WebsiteShell({ children }) {
   const canGoBack = typeof window !== "undefined" && window.history.length > 1;
   const pageTitleMap = {
     "/": "Home",
-    "/dashboard": "Book Ride",
+    "/dashboard": "Dashboard",
     "/profile": "Profile",
     "/my-bookings": "My Bookings",
     "/payments": "Payments",
@@ -476,25 +526,29 @@ function WebsiteShell({ children }) {
           </div>
         </div>
       </header>
-      <div className="user-pagebar">
-        <button
-          className="back-button"
-          type="button"
-          onClick={() => {
-            if (canGoBack) {
-              navigate(-1);
-              return;
-            }
-            navigate("/");
-          }}
-        >
-          Back
-        </button>
-        <div className="user-page-title">
-          <span className="eyebrow">Explore</span>
-          <strong>{pageTitle}</strong>
+      {/* The home page leads with a full-bleed hero, so a "back to home" bar
+          above it would be both redundant and visually in the way. */}
+      {location.pathname === "/" ? null : (
+        <div className="user-pagebar">
+          <button
+            className="back-button"
+            type="button"
+            onClick={() => {
+              if (canGoBack) {
+                navigate(-1);
+                return;
+              }
+              navigate("/");
+            }}
+          >
+            Back
+          </button>
+          <div className="user-page-title">
+            <span className="eyebrow">Explore</span>
+            <strong>{pageTitle}</strong>
+          </div>
         </div>
-      </div>
+      )}
       {children}
     </div>
   );
@@ -621,11 +675,11 @@ function Hero({ featured }) {
           {visualItems.map((item) => (
             <article className="mini-card mini-card-media" key={item._id || item.name}>
               <div className="mini-card-image">
-                {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
-                  <img src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])} alt={item.name} />
-                ) : (
-                  <div className="mini-card-fallback">{String(item.name || "CO").slice(0, 2).toUpperCase()}</div>
-                )}
+                <ListingImage
+                  sources={[item.imageUrl, ...(item.gallery || [])]}
+                  alt={item.name}
+                  label={item.name}
+                />
               </div>
               <div>
                 <span>{item.type}</span>
@@ -640,6 +694,142 @@ function Hero({ featured }) {
   );
 }
 
+const FALLBACK_PAYMENT_OPTIONS = [
+  {
+    value: "cash",
+    label: "Pay cash to the driver",
+    description: "Hand the fare to the driver when your ride is completed.",
+    available: true
+  },
+  {
+    value: "online",
+    label: "Pay online",
+    description: "Pay securely with UPI, card or net banking.",
+    available: true
+  }
+];
+
+/**
+ * The backend decides whether the online option can really take money right
+ * now, so the form asks instead of assuming.
+ */
+function usePaymentOptions() {
+  const [config, setConfig] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/payments/config")
+      .then((response) => {
+        if (!cancelled) setConfig(response.data);
+      })
+      .catch(() => {
+        if (!cancelled) setConfig(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return {
+    options: config?.options || FALLBACK_PAYMENT_OPTIONS,
+    onlineCheckoutLive: Boolean(config?.onlineCheckoutLive)
+  };
+}
+
+function requestCurrentPosition({ timeout = 10000 } = {}) {
+  return new Promise((resolve) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) =>
+        resolve({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy
+        }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout, maximumAge: 0 }
+    );
+  });
+}
+
+/**
+ * Keeps the assigned driver's map pin current by pushing the rider's position
+ * to the API while a ride is still in progress.
+ */
+function useLiveLocationReporter(bookingId, active) {
+  useEffect(() => {
+    if (!bookingId || !active) return undefined;
+    if (typeof navigator === "undefined" || !navigator.geolocation) return undefined;
+
+    let stopped = false;
+    let lastSentAt = 0;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const now = Date.now();
+        // The API only needs a fresh pin, not every sensor tick.
+        if (stopped || now - lastSentAt < 15000) return;
+        lastSentAt = now;
+
+        api
+          .patch(`/bookings/${bookingId}/location`, {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracy: position.coords.accuracy
+          })
+          .catch(() => {
+            /* a dropped position update must not disturb the page */
+          });
+      },
+      () => {
+        /* rider declined or the sensor is unavailable */
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }
+    );
+
+    return () => {
+      stopped = true;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [bookingId, active]);
+}
+
+function PaymentChoiceField({ value, onChange, options, name = "paymentMethod" }) {
+  return (
+    <fieldset className="payment-choice">
+      <legend>Payment method</legend>
+      {options.map((option) => (
+        <label
+          key={option.value}
+          className={`payment-option ${value === option.value ? "selected" : ""}`}
+        >
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={value === option.value}
+            onChange={() => onChange(option.value)}
+          />
+          <span className="payment-option-body">
+            <span className="payment-option-label">
+              {option.label}
+              {option.testMode ? <em className="payment-option-flag">Test mode</em> : null}
+            </span>
+            <span className="payment-option-description">{option.description}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+const ACTIVE_RIDE_STATUSES = ["pending", "driver_assigned", "driver_reached", "ride_started"];
+
 function BookingWidget() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -652,8 +842,11 @@ function BookingWidget() {
     paymentMethod: "cash"
   });
   const [status, setStatus] = useState("");
+  const [statusTone, setStatusTone] = useState("success");
   const [loading, setLoading] = useState(false);
   const [estimate, setEstimate] = useState(null);
+  const [shareLocation, setShareLocation] = useState(true);
+  const { options: paymentOptions, onlineCheckoutLive } = usePaymentOptions();
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -675,6 +868,9 @@ function BookingWidget() {
     return () => clearTimeout(handler);
   }, [form.pickup, form.destination, form.vehicleType]);
 
+  const resetForm = () =>
+    setForm({ pickup: "", destination: "", vehicleType: "cab", travelDate: "", notes: "", paymentMethod: "cash" });
+
   const onSubmit = async (event) => {
     event.preventDefault();
     if (!user) {
@@ -685,23 +881,36 @@ function BookingWidget() {
     try {
       setLoading(true);
       setStatus("");
-      const { data } = await api.post("/bookings", form);
-      if (form.paymentMethod === "razorpay") {
-        setStatus("Opening Razorpay checkout...");
+
+      const pickupLocation = shareLocation ? await requestCurrentPosition() : null;
+      const { data } = await api.post("/bookings", { ...form, pickupLocation });
+      const booking = data.booking;
+
+      if (data.payment?.requiresCheckout) {
+        setStatusTone("success");
+        setStatus("Opening secure checkout...");
         await openRazorpayCheckout({
-          bookingId: data.booking.bookingId,
-          onSuccess: async () => {
-            setStatus(`Payment successful for booking ${data.booking.bookingId}.`);
-            const refreshed = await api.get("/bookings/mine");
-            setBookings(refreshed.data.bookings || []);
+          bookingId: booking.bookingId,
+          onSuccess: () => {
+            setStatusTone("success");
+            setStatus(`Payment received. Booking ${booking.bookingId} is confirmed.`);
+            resetForm();
           },
-          onFailure: (message) => setStatus(message)
+          onFailure: (message) => {
+            setStatusTone("error");
+            setStatus(`${message} Your booking ${booking.bookingId} is saved and still payable.`);
+          }
         });
         return;
       }
-      setStatus(`Booking ${data.booking.bookingId} created. Total amount: Rs ${data.booking.totalAmount}`);
-      setForm({ pickup: "", destination: "", vehicleType: "cab", travelDate: "", notes: "", paymentMethod: "cash" });
+
+      setStatusTone("success");
+      setStatus(
+        `Booking ${booking.bookingId} confirmed. Total Rs ${booking.totalAmount}. ${data.payment?.note || ""}`.trim()
+      );
+      resetForm();
     } catch (error) {
+      setStatusTone("error");
       setStatus(error.response?.data?.message || "Unable to create booking.");
     } finally {
       setLoading(false);
@@ -722,10 +931,16 @@ function BookingWidget() {
         <option value="cab">Cab</option>
         <option value="traveller">Traveller</option>
       </select>
-      <select value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}>
-        <option value="cash">Pay Later / Cash</option>
-        <option value="razorpay">Pay Online (Razorpay)</option>
-      </select>
+      <PaymentChoiceField
+        value={form.paymentMethod}
+        onChange={(value) => setForm({ ...form, paymentMethod: value })}
+        options={paymentOptions}
+        name="home-payment"
+      />
+      <label className="checkbox-row">
+        <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
+        <span>Share my live location with the driver</span>
+      </label>
       <input type="date" value={form.travelDate} onChange={(e) => setForm({ ...form, travelDate: e.target.value })} />
       {estimate ? (
         <div className="estimate-box">
@@ -737,8 +952,11 @@ function BookingWidget() {
       <button className="primary-button full-width" type="submit" disabled={loading}>
         {loading ? "Booking..." : "Book Now"}
       </button>
-      {status ? <p className="status-line">{status}</p> : null}
+      {status ? <p className={`status-line ${statusTone === "error" ? "error" : ""}`}>{status}</p> : null}
       {!user ? <p className="helper-text">Login required to confirm booking.</p> : null}
+      {!onlineCheckoutLive ? (
+        <p className="helper-text">Online payment is in test mode, so no money is charged yet.</p>
+      ) : null}
     </form>
   );
 }
@@ -752,11 +970,9 @@ function CardGrid({ items, emptyText }) {
     <div className="card-grid">
       {items.map((item) => (
         <article className="info-card" key={item._id || item.name}>
-          {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
-            <div className="card-media">
-              <img src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])} alt={item.name} />
-            </div>
-          ) : null}
+          <div className="card-media">
+            <ListingImage sources={[item.imageUrl, ...(item.gallery || [])]} alt={item.name} label={item.name} />
+          </div>
           <div className="info-card-top">
             <span className="tag">{item.type}</span>
             <strong>{item.rating ? `* ${item.rating}` : ""}</strong>
@@ -792,11 +1008,9 @@ function ListingCardGrid({
         const isSaved = favorites.includes(item._id);
         return (
           <article className="info-card" key={item._id || item.name}>
-            {pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])]) ? (
-              <div className="card-media">
-                <img src={pickBestMediaSrc([item.imageUrl, ...(item.gallery || [])])} alt={item.name} />
-              </div>
-            ) : null}
+            <div className="card-media">
+              <ListingImage sources={[item.imageUrl, ...(item.gallery || [])]} alt={item.name} label={item.name} />
+            </div>
             <div className="info-card-top">
               <span className="tag">{item.type}</span>
               <strong>{item.rating ? `* ${item.rating}` : ""}</strong>
@@ -1737,6 +1951,10 @@ function AuthPage({ mode }) {
 function DashboardPage() {
   const auth = useAuth();
   const [bookings, setBookings] = useState([]);
+  const [tableBookings, setTableBookings] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [favorites, setFavorites] = useState([]);
   const [form, setForm] = useState({
     pickup: "",
     destination: "",
@@ -1746,7 +1964,11 @@ function DashboardPage() {
     paymentMethod: "cash"
   });
   const [message, setMessage] = useState("");
+  const [messageTone, setMessageTone] = useState("success");
+  const [submitting, setSubmitting] = useState(false);
+  const [shareLocation, setShareLocation] = useState(true);
   const [estimate, setEstimate] = useState(null);
+  const { options: paymentOptions, onlineCheckoutLive } = usePaymentOptions();
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -1768,59 +1990,190 @@ function DashboardPage() {
     return () => clearTimeout(handler);
   }, [form.pickup, form.destination, form.vehicleType]);
 
+  // Everything the overview needs, loaded together. Each request is tolerated
+  // individually so one failing endpoint cannot blank the whole dashboard.
   useEffect(() => {
     if (!auth.user) return;
-    api.get("/bookings/mine").then((response) => setBookings(response.data.bookings));
+
+    const load = (path, pick, setter) =>
+      api
+        .get(path)
+        .then((response) => setter(pick(response.data)))
+        .catch(() => setter([]));
+
+    load("/bookings/mine", (d) => d.bookings || [], setBookings);
+    load("/table-bookings/mine", (d) => d.bookings || [], setTableBookings);
+    load("/payments/mine", (d) => d.payments || [], setPayments);
+    load("/notifications/mine", (d) => d.notifications || [], setNotifications);
+    api
+      .get("/profile")
+      .then((response) => setFavorites(response.data.user?.favorites || []))
+      .catch(() => setFavorites([]));
   }, [auth.user]);
+
+  // While a ride is live the rider keeps the driver's map pin up to date.
+  const activeBooking = bookings.find((item) => ACTIVE_RIDE_STATUSES.includes(item.status));
+  useLiveLocationReporter(activeBooking?.bookingId, shareLocation && Boolean(activeBooking));
 
   if (!auth.user) {
     return <Navigate to="/login" replace />;
   }
 
+  const refreshBookings = async () => {
+    const refreshed = await api.get("/bookings/mine");
+    setBookings(refreshed.data.bookings || []);
+  };
+
   const submitRide = async (event) => {
     event.preventDefault();
     try {
-      const { data } = await api.post("/bookings", form);
-      setBookings((current) => [data.booking, ...current]);
-      if (form.paymentMethod === "razorpay") {
-        setMessage("Opening Razorpay checkout...");
+      setSubmitting(true);
+      setMessage("");
+
+      const pickupLocation = shareLocation ? await requestCurrentPosition() : null;
+      const { data } = await api.post("/bookings", { ...form, pickupLocation });
+      const booking = data.booking;
+      setBookings((current) => [booking, ...current]);
+
+      if (data.payment?.requiresCheckout) {
+        setMessageTone("success");
+        setMessage("Opening secure checkout...");
         await openRazorpayCheckout({
-          bookingId: data.booking.bookingId,
+          bookingId: booking.bookingId,
           onSuccess: async () => {
-            setMessage(`Payment successful for booking ${data.booking.bookingId}.`);
-            const refreshed = await api.get("/bookings/mine");
-            setBookings(refreshed.data.bookings || []);
+            setMessageTone("success");
+            setMessage(`Payment received. Booking ${booking.bookingId} is confirmed.`);
+            await refreshBookings();
           },
-          onFailure: (message) => setMessage(message)
+          onFailure: (failureMessage) => {
+            setMessageTone("error");
+            setMessage(`${failureMessage} Booking ${booking.bookingId} is saved and still payable.`);
+          }
         });
         return;
       }
-      setMessage(`Ride booking ${data.booking.bookingId} saved successfully.`);
+
+      setMessageTone("success");
+      setMessage(
+        `Booking ${booking.bookingId} confirmed. Total Rs ${booking.totalAmount}. ${data.payment?.note || ""}`.trim()
+      );
       setForm({ pickup: "", destination: "", vehicleType: "cab", travelDate: "", notes: "", paymentMethod: "cash" });
     } catch (error) {
+      setMessageTone("error");
       setMessage(error.response?.data?.message || "Booking could not be saved.");
+    } finally {
+      setSubmitting(false);
     }
   };
+
+  const completedRides = bookings.filter((item) => ["ride_completed", "payment_settled"].includes(item.status));
+  const upcomingTables = tableBookings.filter((item) => ["pending", "confirmed"].includes(item.status));
+  const unreadNotifications = notifications.filter((item) => !item.read);
+  const totalSpend = payments
+    .filter((item) => item.status === "paid")
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const duePayments = bookings
+    .filter((item) => item.paymentStatus === "pending" && item.status !== "cancelled")
+    .reduce((sum, item) => sum + Number(item.totalAmount || 0), 0);
+
+  const stats = [
+    { key: "rides", label: "Total rides", value: bookings.length, hint: `${completedRides.length} completed` },
+    { key: "tables", label: "Table bookings", value: tableBookings.length, hint: `${upcomingTables.length} upcoming` },
+    { key: "spend", label: "Paid so far", value: `Rs ${totalSpend}`, hint: `Rs ${duePayments} still due` },
+    { key: "saved", label: "Saved places", value: favorites.length, hint: "Across all categories" },
+    {
+      key: "alerts",
+      label: "Notifications",
+      value: notifications.length,
+      hint: unreadNotifications.length ? `${unreadNotifications.length} unread` : "All caught up"
+    }
+  ];
 
   return (
     <WebsiteShell>
       <main className="page dashboard">
         <section className="dashboard-hero">
-          <div>
+          <div className="dashboard-hero-copy">
             <span className="pill">User Dashboard</span>
-            <h1>Welcome, {auth.user.name}</h1>
-            <p>Manage your bookings, rides and saved travel needs from here.</p>
-          </div>
-          <div className="dashboard-summary">
-            <div>
-              <strong>{bookings.length}</strong>
-              <span>Bookings</span>
+            <h1>Welcome back, {auth.user.name}</h1>
+            <p>Book a ride, track it live, and keep an eye on every reservation from one place.</p>
+            <div className="dashboard-quick-links">
+              <Link className="ghost-button" to="/my-bookings">
+                My bookings
+              </Link>
+              <Link className="ghost-button" to="/payments">
+                Payments
+              </Link>
+              <Link className="ghost-button" to="/notifications">
+                Notifications
+              </Link>
+              <Link className="ghost-button" to="/profile">
+                Profile
+              </Link>
             </div>
-            <div>
-              <strong>{auth.user.role}</strong>
-              <span>Account type</span>
-            </div>
+            <dl className="account-strip">
+              <div>
+                <dt>Email</dt>
+                <dd>{auth.user.email}</dd>
+              </div>
+              <div>
+                <dt>Phone</dt>
+                <dd>{auth.user.phone || "Not added yet"}</dd>
+              </div>
+              <div>
+                <dt>Account</dt>
+                <dd className="capitalize">{auth.user.role}</dd>
+              </div>
+            </dl>
           </div>
+          <aside className={`ride-status-card ${activeBooking ? "live" : "idle"}`}>
+            <span className="ride-status-label">{activeBooking ? "Ride in progress" : "No active ride"}</span>
+            {activeBooking ? (
+              <>
+                <strong className="ride-status-figure">{activeBooking.status.replace(/_/g, " ")}</strong>
+                <p className="ride-status-route">
+                  {activeBooking.pickup} &rarr; {activeBooking.destination}
+                </p>
+                <dl className="ride-status-facts">
+                  <div>
+                    <dt>Booking</dt>
+                    <dd>{activeBooking.bookingId}</dd>
+                  </div>
+                  <div>
+                    <dt>Driver</dt>
+                    <dd>{activeBooking.driverName || activeBooking.driver?.name || "Assigning"}</dd>
+                  </div>
+                  <div>
+                    <dt>Fare</dt>
+                    <dd>Rs {activeBooking.totalAmount}</dd>
+                  </div>
+                  <div>
+                    <dt>ETA</dt>
+                    <dd>{activeBooking.estimatedTimeMinutes} min</dd>
+                  </div>
+                </dl>
+                <Link className="primary-button full-width" to="/my-bookings">
+                  Track this ride
+                </Link>
+              </>
+            ) : (
+              <>
+                <strong className="ride-status-figure">{bookings.length}</strong>
+                <p className="ride-status-route">rides booked with Chalo Omkareshwar so far.</p>
+                <p className="helper-text">Fill the form below to book your next one.</p>
+              </>
+            )}
+          </aside>
+        </section>
+
+        <section className="stat-tiles" aria-label="Account overview">
+          {stats.map((stat) => (
+            <article className="stat-tile" key={stat.key}>
+              <span className="stat-tile-label">{stat.label}</span>
+              <strong className="stat-tile-value">{stat.value}</strong>
+              <span className="stat-tile-hint">{stat.hint}</span>
+            </article>
+          ))}
         </section>
 
         <section className="section compact">
@@ -1834,10 +2187,16 @@ function DashboardPage() {
               <option value="cab">Cab</option>
               <option value="traveller">Traveller</option>
             </select>
-            <select value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}>
-              <option value="cash">Pay Later / Cash</option>
-              <option value="razorpay">Pay Online (Razorpay)</option>
-            </select>
+            <PaymentChoiceField
+              value={form.paymentMethod}
+              onChange={(value) => setForm({ ...form, paymentMethod: value })}
+              options={paymentOptions}
+              name="dashboard-payment"
+            />
+            <label className="checkbox-row">
+              <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
+              <span>Share my live location so the driver can find me</span>
+            </label>
             <input type="date" value={form.travelDate} onChange={(e) => setForm({ ...form, travelDate: e.target.value })} />
             <input placeholder="Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             {estimate ? (
@@ -1847,25 +2206,132 @@ function DashboardPage() {
                 <span>Fare Rs {estimate.totalAmount}</span>
               </div>
             ) : null}
-            <button className="primary-button" type="submit">
-              Submit Ride
+            <button className="primary-button" type="submit" disabled={submitting}>
+              {submitting ? "Booking..." : "Submit Ride"}
             </button>
           </form>
-          {message ? <p className="status-line">{message}</p> : null}
+          {message ? <p className={`status-line ${messageTone === "error" ? "error" : ""}`}>{message}</p> : null}
+          {!onlineCheckoutLive ? (
+            <p className="helper-text">Online payment is in test mode right now, so nothing is charged.</p>
+          ) : null}
+          {activeBooking && shareLocation ? (
+            <p className="helper-text">
+              Sharing your live location for booking {activeBooking.bookingId} so the driver can reach you.
+            </p>
+          ) : null}
         </section>
 
         <section className="section compact">
-          <SectionHeading eyebrow="Bookings" title="Your recent ride requests" subtitle="All user bookings are stored in MongoDB." />
-          <CardGrid
-            items={bookings.map((item) => ({
-              ...item,
-              type: item.status,
-              name: `${item.bookingId} | ${item.pickup} -> ${item.destination}`,
-              description: `${item.vehicleType}${item.bookingDate ? ` | ${item.bookingDate}` : ""}${item.bookingTime ? ` | ${item.bookingTime}` : ""}${item.notes ? ` | ${item.notes}` : ""}`,
-              location: `Total Rs ${item.totalAmount} | Payment: ${item.paymentStatus}`
-            }))}
-            emptyText="No bookings yet."
+          <SectionHeading
+            eyebrow="Overview"
+            title="Everything at a glance"
+            subtitle="Your latest rides, table reservations, payments and alerts."
           />
+          <div className="overview-grid">
+            <article className="overview-panel">
+              <header className="overview-panel-head">
+                <h3>Recent rides</h3>
+                <Link to="/my-bookings">View all</Link>
+              </header>
+              {bookings.length ? (
+                <ul className="overview-list">
+                  {bookings.slice(0, 4).map((item) => (
+                    <li key={item._id}>
+                      <div>
+                        <strong>
+                          {item.pickup} &rarr; {item.destination}
+                        </strong>
+                        <span>
+                          {item.bookingId} &middot; {item.vehicleType}
+                          {item.bookingDate ? ` · ${item.bookingDate}` : ""}
+                        </span>
+                      </div>
+                      <div className="overview-list-meta">
+                        <strong>Rs {item.totalAmount}</strong>
+                        <span className={`badge status-${item.status}`}>{item.status.replace(/_/g, " ")}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="empty-state">No rides booked yet.</div>
+              )}
+            </article>
+
+            <article className="overview-panel">
+              <header className="overview-panel-head">
+                <h3>Table bookings</h3>
+                <Link to="/restaurants">Book a table</Link>
+              </header>
+              {tableBookings.length ? (
+                <ul className="overview-list">
+                  {tableBookings.slice(0, 4).map((item) => (
+                    <li key={item._id}>
+                      <div>
+                        <strong>{item.restaurantName}</strong>
+                        <span>
+                          {item.guests} guest(s) &middot; {item.bookingDate} at {item.bookingTime}
+                        </span>
+                      </div>
+                      <div className="overview-list-meta">
+                        {item.totalAmount ? <strong>Rs {item.totalAmount}</strong> : null}
+                        <span className={`badge status-${item.status}`}>{item.status}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="empty-state">No table bookings yet.</div>
+              )}
+            </article>
+
+            <article className="overview-panel">
+              <header className="overview-panel-head">
+                <h3>Payments</h3>
+                <Link to="/payments">View all</Link>
+              </header>
+              {payments.length ? (
+                <ul className="overview-list">
+                  {payments.slice(0, 4).map((item) => (
+                    <li key={item._id}>
+                      <div>
+                        <strong>{item.bookingId}</strong>
+                        <span>{item.paymentMethod}</span>
+                      </div>
+                      <div className="overview-list-meta">
+                        <strong>Rs {item.amount}</strong>
+                        <span className={`badge status-${item.status}`}>{item.status}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="empty-state">No payments yet.</div>
+              )}
+            </article>
+
+            <article className="overview-panel">
+              <header className="overview-panel-head">
+                <h3>Latest alerts</h3>
+                <Link to="/notifications">View all</Link>
+              </header>
+              {notifications.length ? (
+                <ul className="overview-list">
+                  {notifications.slice(0, 4).map((item) => (
+                    <li key={item._id}>
+                      <div>
+                        <strong>{item.title}</strong>
+                        <span>{item.message}</span>
+                      </div>
+                      {!item.read ? <span className="badge status-pending">new</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="empty-state">No notifications yet.</div>
+              )}
+            </article>
+          </div>
         </section>
       </main>
     </WebsiteShell>
@@ -2008,6 +2474,140 @@ function ListingDirectoryPage({ type, title, eyebrow, subtitle, detailBasePath }
   );
 }
 
+/**
+ * Table reservation for a restaurant listing. Mirrors the ride flow: the guest
+ * picks cash or online, and the same payment switch decides whether a real
+ * checkout opens.
+ */
+function TableBookingCard({ listing, slug }) {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { options: paymentOptions, onlineCheckoutLive } = usePaymentOptions();
+  const [form, setForm] = useState({
+    guestName: "",
+    guestPhone: "",
+    bookingDate: "",
+    bookingTime: "",
+    guests: 2,
+    notes: "",
+    paymentMethod: "cash"
+  });
+  const [quote, setQuote] = useState(null);
+  const [status, setStatus] = useState("");
+  const [statusTone, setStatusTone] = useState("success");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      setForm((current) => ({
+        ...current,
+        guestName: current.guestName || user.name || "",
+        guestPhone: current.guestPhone || user.phone || ""
+      }));
+    }
+  }, [user]);
+
+  useEffect(() => {
+    api
+      .get(`/table-bookings/${slug}/quote`, { params: { guests: form.guests } })
+      .then((response) => setQuote(response.data))
+      .catch(() => setQuote(null));
+  }, [slug, form.guests]);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!user) {
+      navigate("/login");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      setStatus("");
+      const { data } = await api.post(`/table-bookings/${slug}`, form);
+      setStatusTone("success");
+      setStatus(
+        `Table request ${data.booking.bookingId} placed for ${data.booking.guests} guest(s) on ` +
+          `${data.booking.bookingDate} at ${data.booking.bookingTime}. ${data.payment?.note || ""}`.trim()
+      );
+      setForm((current) => ({ ...current, bookingDate: "", bookingTime: "", notes: "" }));
+    } catch (error) {
+      setStatusTone("error");
+      setStatus(error.response?.data?.message || "Unable to book this table.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <article className="detail-card" id="book-table">
+      <h3>Book a table</h3>
+      <p>
+        Reserve a table at {listing.name}
+        {listing.openingTime && listing.closingTime ? ` (open ${listing.openingTime} - ${listing.closingTime})` : ""}.
+      </p>
+      <form className="dashboard-form" onSubmit={submit}>
+        <input
+          placeholder="Your name"
+          value={form.guestName}
+          onChange={(e) => setForm({ ...form, guestName: e.target.value })}
+        />
+        <input
+          placeholder="WhatsApp number"
+          value={form.guestPhone}
+          onChange={(e) => setForm({ ...form, guestPhone: e.target.value })}
+        />
+        <input
+          type="date"
+          value={form.bookingDate}
+          onChange={(e) => setForm({ ...form, bookingDate: e.target.value })}
+        />
+        <input
+          type="time"
+          value={form.bookingTime}
+          onChange={(e) => setForm({ ...form, bookingTime: e.target.value })}
+        />
+        <input
+          type="number"
+          min="1"
+          max="40"
+          value={form.guests}
+          onChange={(e) => setForm({ ...form, guests: Number(e.target.value) || 1 })}
+        />
+        <input
+          placeholder="Any special request (optional)"
+          value={form.notes}
+          onChange={(e) => setForm({ ...form, notes: e.target.value })}
+        />
+        <PaymentChoiceField
+          value={form.paymentMethod}
+          onChange={(value) => setForm({ ...form, paymentMethod: value })}
+          options={paymentOptions.map((option) =>
+            option.value === "cash"
+              ? { ...option, label: "Pay at the restaurant", description: "Settle the bill in cash when you visit." }
+              : option
+          )}
+          name="table-payment"
+        />
+        {quote?.totalAmount ? (
+          <div className="estimate-box">
+            <strong>Rs {quote.totalAmount}</strong>
+            <span>estimated for {quote.guests} guest(s)</span>
+          </div>
+        ) : null}
+        <button className="primary-button full-width" type="submit" disabled={submitting}>
+          {submitting ? "Booking..." : "Book Table"}
+        </button>
+      </form>
+      {status ? <p className={`status-line ${statusTone === "error" ? "error" : ""}`}>{status}</p> : null}
+      {!user ? <p className="helper-text">Login to reserve a table.</p> : null}
+      {!onlineCheckoutLive ? (
+        <p className="helper-text">Online payment is in test mode, so nothing is charged yet.</p>
+      ) : null}
+    </article>
+  );
+}
+
 function ListingDetailPage({ typeLabel }) {
   const { user } = useAuth();
   const { slug } = useParams();
@@ -2076,6 +2676,13 @@ function ListingDetailPage({ typeLabel }) {
     <WebsiteShell>
       <main className="page">
         <section className="section">
+          <div className="detail-cover">
+            <ListingImage
+              sources={[listing.imageUrl, ...(listing.gallery || [])]}
+              alt={listing.name}
+              label={listing.name}
+            />
+          </div>
           <div className="detail-hero">
             <div>
               <span className="pill">{typeLabel}</span>
@@ -2140,7 +2747,7 @@ function ListingDetailPage({ typeLabel }) {
               <div className="gallery-grid">
                 {(listing.gallery?.length ? listing.gallery : [listing.imageUrl].filter(Boolean)).map((src, index) => (
                   <div className="gallery-item" key={`${src}-${index}`}>
-                    <img src={resolveMediaSrc(src)} alt={`${listing.name} ${index + 1}`} />
+                    <ListingImage sources={[src]} alt={`${listing.name} ${index + 1}`} label={listing.name} />
                   </div>
                 ))}
                 {!((listing.gallery?.length ? listing.gallery : [listing.imageUrl].filter(Boolean)).length) ? (
@@ -2245,6 +2852,8 @@ function ListingDetailPage({ typeLabel }) {
           </article>
 
           {message ? <p className="status-line">{message}</p> : null}
+
+          {typeLabel === "Restaurant" ? <TableBookingCard listing={listing} slug={slug} /> : null}
 
           {data?.related?.length ? (
             <article className="detail-card">
@@ -2356,6 +2965,9 @@ function BlogPage() {
           <div className="card-grid">
             {blogs.map((post) => (
               <article className="info-card" key={post.slug}>
+                <div className="card-media">
+                  <ListingImage sources={[post.coverImage]} alt={post.title} label={post.title} />
+                </div>
                 <span className="tag">{post.category}</span>
                 <h3>{post.title}</h3>
                 <p>{post.excerpt}</p>
@@ -2413,6 +3025,11 @@ function BlogDetailPage() {
               <p>{post.excerpt}</p>
             </div>
           </div>
+          {post.coverImage ? (
+            <div className="detail-cover">
+              <ListingImage sources={[post.coverImage]} alt={post.title} label={post.title} />
+            </div>
+          ) : null}
           <article className="detail-card">
             <p>{post.content}</p>
           </article>
@@ -2537,6 +3154,7 @@ function DriverApplyPage() {
     licenseNumber: "",
     aadharNumber: "",
     experienceYears: 0,
+    password: "",
     documents: {
       driverPhoto: "",
       licenseCopy: "",
@@ -2558,7 +3176,10 @@ function DriverApplyPage() {
     try {
       setLoading(true);
       const { data } = await api.post("/auth/driver-apply", form);
-      setMessage(`Application submitted. Status: ${data.driver.status}`);
+      setMessage(
+        `Application submitted (status: ${data.driver.status}). ` +
+          `Once the admin approves you, sign in at the driver login with your mobile number and this password.`
+      );
       setForm({
         name: "",
         mobile: "",
@@ -2627,6 +3248,13 @@ function DriverApplyPage() {
               onChange={(e) => handleChange("experienceYears", Number(e.target.value))}
             />
             <input
+              type="password"
+              placeholder="Choose a login password (min 8 characters)"
+              autoComplete="new-password"
+              value={form.password}
+              onChange={(e) => handleChange("password", e.target.value)}
+            />
+            <input
               placeholder="Driver photo URL"
               value={form.documents.driverPhoto}
               onChange={(e) => handleDocumentChange("driverPhoto", e.target.value)}
@@ -2666,7 +3294,7 @@ function DriverApplyPage() {
 function DriverLoginPage() {
   const { driver, login } = useDriverAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ mobile: "", licenseNumber: "" });
+  const [form, setForm] = useState({ mobile: "", password: "" });
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -2694,21 +3322,27 @@ function DriverLoginPage() {
         <form className="auth-card" onSubmit={submit}>
           <span className="pill">Driver Portal</span>
           <h1>Driver login</h1>
-          <p>Use your registered mobile number and license number to open the dashboard.</p>
+          <p>Sign in with your registered mobile number and password.</p>
           <input
             placeholder="Mobile number"
+            autoComplete="username"
             value={form.mobile}
             onChange={(e) => setForm({ ...form, mobile: e.target.value })}
           />
           <input
-            placeholder="License number"
-            value={form.licenseNumber}
-            onChange={(e) => setForm({ ...form, licenseNumber: e.target.value })}
+            type="password"
+            placeholder="Password"
+            autoComplete="current-password"
+            value={form.password}
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
           />
           <button className="primary-button full-width" type="submit" disabled={loading}>
             {loading ? "Signing in..." : "Open Dashboard"}
           </button>
-          {message ? <p className="status-line">{message}</p> : null}
+          {message ? <p className="status-line error">{message}</p> : null}
+          <p className="helper-text">
+            Forgot your password? Ask the admin to send you a new one on WhatsApp, SMS or email.
+          </p>
           <p className="helper-text">
             New driver? <Link to="/driver-apply">Apply here</Link>
           </p>
@@ -2759,6 +3393,24 @@ function DriverDashboardPage() {
       setActionMessage(error.response?.data?.message || "Unable to update booking.");
     } finally {
       setActionId("");
+    }
+  };
+
+  /**
+   * Opens the passenger's most recently reported position. Fetched on demand so
+   * the driver always gets the current pin rather than one cached at page load.
+   */
+  const openLiveLocation = async (bookingId) => {
+    try {
+      setActionMessage("");
+      const { data } = await driverApi.get(`/drivers/auth/bookings/${bookingId}/location`);
+      if (!data.hasLocation || !data.mapsLink) {
+        setActionMessage("This passenger has not shared a live location. Use the pickup map instead.");
+        return;
+      }
+      window.open(data.mapsLink, "_blank", "noreferrer");
+    } catch (error) {
+      setActionMessage(error.response?.data?.message || "Unable to load the passenger location.");
     }
   };
 
@@ -2834,6 +3486,9 @@ function DriverDashboardPage() {
                     <a href={buildMapsQuery(`${booking.pickup} to ${booking.destination}`)} target="_blank" rel="noreferrer">
                       Route map
                     </a>
+                    <button className="link-button" type="button" onClick={() => openLiveLocation(booking._id)}>
+                      Passenger live location
+                    </button>
                   </div>
                   {isActionable ? (
                     <div className="hero-actions">
@@ -2869,8 +3524,13 @@ function DriverDashboardPage() {
 function MyBookingsPage() {
   const { user } = useAuth();
   const [bookings, setBookings] = useState([]);
+  const [tableBookings, setTableBookings] = useState([]);
   const [activeTab, setActiveTab] = useState("upcoming");
   const [selectedBooking, setSelectedBooking] = useState(null);
+  const [tableMessage, setTableMessage] = useState("");
+
+  const activeRide = bookings.find((item) => ACTIVE_RIDE_STATUSES.includes(item.status));
+  useLiveLocationReporter(activeRide?.bookingId, Boolean(activeRide));
 
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -2881,8 +3541,25 @@ function MyBookingsPage() {
     setBookings(data.bookings);
   };
 
+  const loadTableBookings = async () => {
+    const { data } = await api.get("/table-bookings/mine");
+    setTableBookings(data.bookings || []);
+  };
+
+  const cancelTable = async (bookingId) => {
+    try {
+      setTableMessage("");
+      await api.patch(`/table-bookings/${bookingId}/cancel`);
+      await loadTableBookings();
+      setTableMessage(`Table booking ${bookingId} cancelled.`);
+    } catch (error) {
+      setTableMessage(error.response?.data?.message || "Unable to cancel this table booking.");
+    }
+  };
+
   useEffect(() => {
     loadBookings();
+    loadTableBookings().catch(() => setTableBookings([]));
   }, []);
 
   useEffect(() => {
@@ -2969,6 +3646,49 @@ function MyBookingsPage() {
               </div>
             </div>
           ) : null}
+          {activeRide ? (
+            <p className="helper-text">
+              Your live location is being shared with the driver for booking {activeRide.bookingId}.
+            </p>
+          ) : null}
+        </section>
+
+        <section className="section compact">
+          <SectionHeading
+            eyebrow="Restaurant Tables"
+            title="Your table bookings"
+            subtitle="Reservations you made at Omkareshwar restaurants."
+          />
+          {tableMessage ? <p className="status-line">{tableMessage}</p> : null}
+          <div className="booking-list">
+            {tableBookings.map((booking) => (
+              <article className="booking-card" key={booking._id}>
+                <div className="booking-card-head">
+                  <div>
+                    <strong>{booking.bookingId}</strong>
+                    <p>{booking.restaurantName}</p>
+                  </div>
+                  <span className="badge">{booking.status}</span>
+                </div>
+                <p>
+                  {booking.guests} guest(s) | {booking.bookingDate} at {booking.bookingTime}
+                </p>
+                <p>
+                  {booking.totalAmount ? `Estimated Rs ${booking.totalAmount} | ` : ""}
+                  {booking.paymentChoice === "online" ? "Paying online" : "Paying at the restaurant"}
+                </p>
+                {booking.notes ? <p>Note: {booking.notes}</p> : null}
+                {["pending", "confirmed"].includes(booking.status) ? (
+                  <div className="hero-actions">
+                    <button className="ghost-button" type="button" onClick={() => cancelTable(booking.bookingId)}>
+                      Cancel table
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+            ))}
+            {!tableBookings.length ? <div className="empty-state">No table bookings yet.</div> : null}
+          </div>
         </section>
       </main>
     </WebsiteShell>
