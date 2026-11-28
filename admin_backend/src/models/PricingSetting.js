@@ -5,6 +5,8 @@ const pricingSettingSchema = new mongoose.Schema(
     key: { type: String, unique: true, default: "default" },
     currency: { type: String, default: "inr" },
     taxesPercent: { type: Number, default: 5 },
+    // Platform commission taken from every ride's fare; drivers see it as a rupee amount.
+    commissionPercent: { type: Number, default: 3, min: 0, max: 50 },
     baseFares: {
       bike: { type: Number, default: 20 },
       auto: { type: Number, default: 30 },

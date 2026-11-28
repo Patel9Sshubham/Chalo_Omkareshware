@@ -15,6 +15,11 @@ const driverSchema = new mongoose.Schema(
     // so it stays optional and the admin can issue a password for them.
     password: { type: String, default: "", select: false },
     passwordUpdatedAt: { type: Date, default: null },
+    // Forgot-password OTP: only a hash is stored, and it expires after ten minutes.
+    resetOtpHash: { type: String, default: "", select: false },
+    resetOtpExpires: { type: Date, default: null, select: false },
+    resetOtpAttempts: { type: Number, default: 0, select: false },
+    resetOtpSentAt: { type: Date, default: null, select: false },
     documents: {
       driverPhoto: { type: String, default: "" },
       licenseCopy: { type: String, default: "" },
@@ -31,6 +36,7 @@ const driverSchema = new mongoose.Schema(
     // Why an application was rejected, so the driver can fix it and re-apply.
     rejectionReason: { type: String, default: "" },
     rating: { type: Number, default: 0 },
+    ratingCount: { type: Number, default: 0 },
     // Presence: a driver receives ride requests only while online with a fresh position.
     isOnline: { type: Boolean, default: false },
     location: {

@@ -39,6 +39,22 @@ const bookingSchema = new mongoose.Schema(
     },
     // Drivers who turned this ride down, so it is never offered to them again.
     rejectedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "Driver" }],
+    // Where the rider is going, and the road line between pickup and destination (for the live map).
+    destinationCoords: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null }
+    },
+    routeGeometry: { type: [[Number]], default: [] },
+    // 4-digit code the rider tells the driver at pickup. The ride only starts when the driver enters it.
+    startPin: { type: String, select: false, default: "" },
+    pinAttempts: { type: Number, default: 0 },
+    tripStartedAt: { type: Date, default: null },
+    tripCompletedAt: { type: Date, default: null },
+    rating: {
+      stars: { type: Number, default: null, min: 1, max: 5 },
+      comment: { type: String, default: "" },
+      ratedAt: { type: Date, default: null }
+    },
     // Where the pickup actually is, used to find the nearest driver (rider GPS, a listing, or a map lookup).
     pickupCoords: {
       lat: { type: Number, default: null },
@@ -59,6 +75,10 @@ const bookingSchema = new mongoose.Schema(
     convenienceFee: { type: Number, default: 0 },
     taxes: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
+    // Frozen when the ride is paid, so later commission changes never rewrite old earnings.
+    commissionPercent: { type: Number, default: null },
+    commissionAmount: { type: Number, default: null },
+    driverEarning: { type: Number, default: null },
     paymentMethod: { type: String, enum: ["razorpay", "upi", "gpay", "phonepe", "paytm", "card", "netbanking", "cash", "qr"], default: "cash" },
     paymentChoice: { type: String, enum: ["cash", "qr", "online"], default: "cash" },
     // Transaction / UTR number the rider typed after paying through the QR code.

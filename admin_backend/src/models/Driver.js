@@ -31,6 +31,7 @@ const driverSchema = new mongoose.Schema(
     // Why an application was rejected, so the driver can fix it and re-apply.
     rejectionReason: { type: String, default: "" },
     rating: { type: Number, default: 0 },
+    ratingCount: { type: Number, default: 0 },
     // Presence: a driver receives ride requests only while online with a fresh position.
     isOnline: { type: Boolean, default: false },
     location: {

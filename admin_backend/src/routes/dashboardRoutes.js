@@ -5,6 +5,7 @@ import {
   getDrivers,
   getMessageLog,
   sendDriverPassword,
+  setDriverPassword,
   sendTestEmail,
   getNotifications,
   getPayments,
@@ -33,6 +34,7 @@ router.get("/messages", protectAdmin, asyncHandler(getMessageLog));
 router.post("/channels/test-email", protectAdmin, asyncHandler(sendTestEmail));
 router.get("/channels", protectAdmin, asyncHandler(getChannels));
 router.post("/drivers/:id/password", protectAdmin, asyncHandler(sendDriverPassword));
+router.put("/drivers/:id/password", protectAdmin, asyncHandler(setDriverPassword));
 router.get("/users", protectAdmin, asyncHandler(getUsers));
 router.get("/drivers", protectAdmin, asyncHandler(getDrivers));
 router.get("/bookings", protectAdmin, asyncHandler(getBookings));

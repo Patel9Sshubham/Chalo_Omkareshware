@@ -63,7 +63,8 @@ export async function notify(message) {
     smsBody,
     cta,
     replyTo,
-    bookingId = ""
+    bookingId = "",
+    logBody
   } = message;
 
   if (!body) return [];
@@ -119,7 +120,7 @@ export async function notify(message) {
       event,
       to: result.to,
       subject: result.subject || "",
-      body: result.body,
+      body: logBody ?? result.body,
       status: result.status,
       reason: result.reason || "",
       providerId: result.providerId || "",

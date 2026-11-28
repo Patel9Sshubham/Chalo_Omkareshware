@@ -85,6 +85,13 @@ export const loginLimiter = rateLimit({
   skipSuccessfulRequests: true
 });
 
+/** Map lookups (place suggestions, routes) are called while typing, so they get their own, higher ceiling. */
+export const placesLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: Number(process.env.RATE_LIMIT_PLACES_PER_MIN || 120)
+});
+
 /** Account creation and applications. */
 export const signupLimiter = rateLimit({
   ...base,
@@ -98,6 +105,14 @@ export const formLimiter = () =>
     ...base,
     windowMs: 60 * 60 * 1000,
     limit: Number(process.env.RATE_LIMIT_FORM_PER_HOUR || 10)
+  });
+
+/** One-time-password requests: each route has its own counter, so OTPs cannot be mass-requested or guessed. */
+export const otpLimiter = (perHour = 8) =>
+  rateLimit({
+    ...base,
+    windowMs: 60 * 60 * 1000,
+    limit: Number(process.env.RATE_LIMIT_OTP_PER_HOUR || perHour)
   });
 
 /** File uploads: a driver sends up to six documents, so this allows more than a form does. */
@@ -135,6 +150,12 @@ export function recordLoginFailure(key) {
     entry.count = 0;
   }
   attempts.set(key, entry);
+}
+
+/** How many wrong passwords remain before this account is locked. */
+export function attemptsLeft(key) {
+  const entry = attempts.get(key);
+  return Math.max(0, MAX_FAILURES - (entry?.count || 0));
 }
 
 export function clearLoginFailures(key) {

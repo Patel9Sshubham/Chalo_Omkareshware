@@ -12,9 +12,12 @@ import {
   getAdminWhatsAppNumber
 } from "../utils/messaging.js";
 import { notifyAll } from "../utils/notify.js";
-import { dispatchNewBooking } from "../utils/dispatch.js";
+import crypto from "node:crypto";
+import { dispatchNewBooking, nearbyDrivers } from "../utils/dispatch.js";
+import { routeBetween } from "../utils/maps.js";
 import { reportServerError } from "../utils/monitor.js";
 import { getActiveQr, resolvePaymentPlan } from "../utils/paymentMode.js";
+import { readQuote, signQuote } from "../utils/commission.js";
 
 function buildTimeStampParts(date = new Date()) {
   return {
@@ -39,8 +42,16 @@ function readCoordinates(input) {
  * must not see that driver's name, number or position, so they are removed here.
  */
 export function hidePendingDriver(booking) {
-  const plain = booking?.toObject ? booking.toObject() : booking;
-  if (!plain || plain.status !== "pending") return plain;
+  const plain = booking?.toObject ? booking.toObject() : { ...booking };
+  if (!plain) return plain;
+
+  // The rider only ever sees the total fare: no commission and no fare breakdown, not even in the raw response.
+  for (const key of ["baseFare", "distanceFare", "convenienceFee", "taxes", "commissionPercent", "commissionAmount", "driverEarning"]) delete plain[key];
+
+  // The start PIN is only useful (and only shown) while the driver is on the way to the pickup.
+  if (!["driver_assigned", "driver_reached"].includes(plain.status)) delete plain.startPin;
+
+  if (plain.status !== "pending") return plain;
   return {
     ...plain,
     driver: null,
@@ -52,6 +63,11 @@ export function hidePendingDriver(booking) {
     dispatch: undefined
   };
 }
+
+const validCoords = (point) =>
+  point && Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lng)) && Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180
+    ? { lat: Number(point.lat), lng: Number(point.lng) }
+    : null;
 
 function paymentLabel(booking) {
   if (booking.paymentChoice === "online") return "Online";
@@ -83,7 +99,9 @@ export async function createBooking(req, res) {
     notes = "",
     paymentMethod = "cash",
     shareLocation = false,
-    pickupLocation: rawPickupLocation
+    pickupLocation: rawPickupLocation,
+    pickupCoords: rawPickupCoords,
+    destinationCoords: rawDestinationCoords
   } = req.body;
 
   if (!pickup || !destination || !vehicleType) {
@@ -95,7 +113,24 @@ export async function createBooking(req, res) {
     return res.status(400).json({ message: plan.message, comingSoon: Boolean(plan.comingSoon) });
   }
 
-  const route = await estimateRoute(pickup, destination, vehicleType);
+  // With confirmed map points the fare comes from the real road distance.
+  const pickupPoint = validCoords(rawPickupCoords);
+  const destinationPoint = validCoords(rawDestinationCoords);
+  const realRoute = pickupPoint && destinationPoint ? await routeBetween(pickupPoint, destinationPoint) : null;
+  let route = await estimateRoute(pickup, destination, vehicleType, realRoute);
+
+  // The fare the rider saw is the fare they pay. A genuine, unexpired quote for this exact trip locks it in;
+  // without one, a fare that now differs from the screen is refused instead of silently changed.
+  const lockedFare = pickupPoint && destinationPoint ? readQuote(req.body.quote, { vehicleType, pickup: pickupPoint, destination: destinationPoint }) : null;
+  if (lockedFare) {
+    route = { ...route, ...lockedFare };
+  } else if (req.body.expectedAmount !== undefined && Number(req.body.expectedAmount) !== route.totalAmount) {
+    return res.status(409).json({
+      message: `The fare changed from Rs ${Number(req.body.expectedAmount)} to Rs ${route.totalAmount}. Please check the new fare and confirm again.`,
+      newAmount: route.totalAmount,
+      fareChanged: true
+    });
+  }
   const bookingId = await nextBookingId();
   const { bookingDate, bookingTime } = buildTimeStampParts();
   const coordinates = readCoordinates(rawPickupLocation);
@@ -114,6 +149,10 @@ export async function createBooking(req, res) {
     bookingDate,
     bookingTime,
     notes,
+    pickupCoords: pickupPoint ? { ...pickupPoint, source: "rider_pin" } : undefined,
+    destinationCoords: destinationPoint || undefined,
+    routeGeometry: realRoute?.geometry || [],
+    startPin: String(crypto.randomInt(0, 10000)).padStart(4, "0"),
     shareLocation: Boolean(shareLocation) && Boolean(coordinates),
     pickupLocation: coordinates ? { ...coordinates, capturedAt: new Date() } : undefined,
     liveLocation: coordinates ? { ...coordinates, updatedAt: new Date() } : undefined,
@@ -241,14 +280,36 @@ export async function estimateBooking(req, res) {
     return res.status(400).json({ message: "Pickup and destination are required." });
   }
 
-  const route = await estimateRoute(pickup, destination, vehicleType);
-  res.json({ estimate: route });
+  const pickupPoint = validCoords(req.body.pickupCoords);
+  const destinationPoint = validCoords(req.body.destinationCoords);
+  const realRoute = pickupPoint && destinationPoint ? await routeBetween(pickupPoint, destinationPoint) : null;
+
+  if (req.body.vehicleType === "all" || req.body.all) {
+    const types = ["bike", "auto", "cab", "traveller"];
+    const options = {};
+    for (const type of types) {
+      const fare = await estimateRoute(pickup, destination, type, realRoute);
+      const near = pickupPoint ? await nearbyDrivers({ ...pickupPoint, vehicleType: type, radiusKm: Number(process.env.DISPATCH_MAX_KM || 10) }) : [];
+      const { baseFare, distanceFare, convenienceFee, taxes, ...visibleFare } = fare; // parts stay inside the signed quote only
+      options[type] = {
+        ...visibleFare,
+        driversNearby: near.length,
+        nearestKm: near[0]?.distanceKm ?? null,
+        quote: pickupPoint && destinationPoint ? signQuote({ vehicleType: type, pickup: pickupPoint, destination: destinationPoint, fare }) : null
+      };
+    }
+    return res.json({ options, route: realRoute });
+  }
+
+  const { baseFare, distanceFare, convenienceFee, taxes, ...visibleRoute } = await estimateRoute(pickup, destination, vehicleType, realRoute);
+  res.json({ estimate: visibleRoute, route: realRoute });
 }
 
 export async function getMyBookings(req, res) {
   const bookings = await Booking.find({ user: req.user._id })
+    .select("+startPin")
     .sort({ createdAt: -1 })
-    .populate("driver", "name mobile vehicleType vehicleNumber rating");
+    .populate("driver", "name mobile vehicleType vehicleNumber rating ratingCount");
 
   res.json({ bookings: bookings.map(hidePendingDriver) });
 }
@@ -356,7 +417,8 @@ export async function cancelBooking(req, res) {
 
 export async function getBookingDetails(req, res) {
   const booking = await Booking.findOne({ bookingId: req.params.bookingId, user: req.user._id })
-    .populate("driver", "name mobile vehicleType vehicleNumber rating")
+    .select("+startPin")
+    .populate("driver", "name mobile vehicleType vehicleNumber rating ratingCount")
     .populate("user", "name email phone");
 
   if (!booking) {
@@ -538,4 +600,63 @@ export async function reportBookingPayment(req, res) {
   ]);
 
   res.json({ booking, message: "Thanks! We will confirm your payment shortly." });
+}
+
+/** Real online drivers near a point, so the rider's map shows actual captains (never invented ones). */
+export async function getNearbyDrivers(req, res) {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return res.status(400).json({ message: "lat and lng are required." });
+  }
+  const vehicleType = ["bike", "auto", "cab", "traveller"].includes(req.query.vehicleType) ? req.query.vehicleType : undefined;
+  const radiusKm = Math.min(Number(req.query.radiusKm) || 10, 25);
+  // Every online captain, however far, so the rider can be told exactly who is online and how far they are.
+  const allOnline = await nearbyDrivers({ lat, lng, radiusKm: 20000 });
+  const nearestByType = {};
+  for (const driver of allOnline) if (nearestByType[driver.vehicleType] == null) nearestByType[driver.vehicleType] = driver.distanceKm;
+  const everyone = allOnline.filter((driver) => driver.distanceKm <= radiusKm);
+  const drivers = vehicleType ? everyone.filter((driver) => driver.vehicleType === vehicleType) : everyone;
+  const otherTypes = {};
+  for (const driver of everyone) if (driver.vehicleType !== vehicleType) otherTypes[driver.vehicleType] = (otherTypes[driver.vehicleType] || 0) + 1;
+  res.json({ drivers, count: drivers.length, otherTypes, nearestByType, radiusKm });
+}
+
+/** Rider rates the driver (1-5 stars) once the ride is over. The driver's average is updated. */
+export async function rateBooking(req, res) {
+  const stars = Math.round(Number(req.body?.stars));
+  if (!Number.isFinite(stars) || stars < 1 || stars > 5) {
+    return res.status(400).json({ message: "Choose a rating from 1 to 5 stars." });
+  }
+  const comment = String(req.body?.comment || "").trim().slice(0, 500);
+
+  const booking = await Booking.findOne({ bookingId: req.params.bookingId, user: req.user._id });
+  if (!booking) return res.status(404).json({ message: "Booking not found." });
+  if (!["ride_completed", "payment_settled"].includes(booking.status)) {
+    return res.status(409).json({ message: "You can rate the driver after the ride is complete." });
+  }
+  if (booking.rating?.ratedAt) return res.status(409).json({ message: "You already rated this ride." });
+  if (!booking.driver) return res.status(409).json({ message: "This ride had no driver to rate." });
+
+  booking.rating = { stars, comment, ratedAt: new Date() };
+  await booking.save();
+
+  const driver = await Driver.findById(booking.driver);
+  if (driver) {
+    const count = driver.ratingCount || 0;
+    driver.rating = Math.round((((driver.rating || 0) * count + stars) / (count + 1)) * 100) / 100;
+    driver.ratingCount = count + 1;
+    await driver.save();
+
+    await Notification.create({
+      audience: "driver",
+      type: "ride_rated",
+      title: "You got a rating",
+      message: `${booking.customerName || "A rider"} rated ride ${booking.bookingId} ${stars} out of 5${comment ? `: "${comment}"` : ""}.`,
+      booking: booking._id,
+      driver: driver._id
+    });
+  }
+
+  res.json({ rating: booking.rating });
 }

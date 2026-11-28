@@ -17,6 +17,7 @@ import mediaRoutes from "./routes/mediaRoutes.js";
 import tableBookingRoutes from "./routes/tableBookingRoutes.js";
 import siteRoutes from "./routes/siteRoutes.js";
 import onboardingRoutes from "./routes/onboardingRoutes.js";
+import placeRoutes from "./routes/placeRoutes.js";
 import path from "path";
 import { fileURLToPath } from "url";
 import { connectDB, resolveMongoUri } from "./config/db.js";
@@ -30,6 +31,7 @@ import {
   uploadLimiter,
   healthHandler,
   loginLimiter,
+  placesLimiter,
   notFoundHandler,
   securityHeaders,
   signupLimiter
@@ -80,6 +82,7 @@ app.use("/api/media", mediaRoutes);
 app.use("/api/table-bookings", tableBookingRoutes);
 app.use("/api/site", siteRoutes);
 app.use("/api", onboardingRoutes);
+app.use("/api/places", placesLimiter, placeRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler("backend"));

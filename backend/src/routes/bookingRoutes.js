@@ -9,13 +9,17 @@ import {
   updateBookingLocation,
   setLocationSharing,
   setBookingPaymentMethod,
-  reportBookingPayment
+  reportBookingPayment,
+  getNearbyDrivers,
+  rateBooking
 } from "../controllers/bookingController.js";
 import { protect } from "../middleware/auth.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
 const router = Router();
 
+router.get("/nearby-drivers", protect, asyncHandler(getNearbyDrivers));
+router.post("/:bookingId/rating", protect, asyncHandler(rateBooking));
 router.get("/mine", protect, asyncHandler(getMyBookings));
 router.get("/feed", protect, asyncHandler(getBookingFeed));
 router.post("/estimate", asyncHandler(estimateBooking));

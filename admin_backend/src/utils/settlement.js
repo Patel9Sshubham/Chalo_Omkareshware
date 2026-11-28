@@ -1,6 +1,7 @@
 import Payment from "../models/Payment.js";
 import Driver from "../models/Driver.js";
 import Notification from "../models/Notification.js";
+import { getCommissionPercent, round2 } from "./commission.js";
 
 /**
  * Marks a ride as paid. Used by the driver ("cash collected / QR payment seen")
@@ -11,6 +12,13 @@ export async function settleBookingPayment(booking, { reference = "" } = {}) {
   if (booking.paymentStatus === "paid") return booking;
 
   const cleanReference = String(reference || "").trim().slice(0, 80);
+  // The commission in force right now is frozen on this ride; the driver is credited what remains.
+  const percent = await getCommissionPercent();
+  const fare = Number(booking.totalAmount || 0);
+  booking.commissionPercent = percent;
+  booking.commissionAmount = round2((fare * percent) / 100);
+  booking.driverEarning = round2(fare - booking.commissionAmount);
+
   booking.paymentStatus = "paid";
   booking.paidAt = new Date();
   if (cleanReference) booking.paymentReference = cleanReference;
@@ -36,7 +44,7 @@ export async function settleBookingPayment(booking, { reference = "" } = {}) {
   if (booking.driver) {
     await Driver.updateOne(
       { _id: booking.driver?._id || booking.driver },
-      { $inc: { earnings: booking.totalAmount || 0, totalRides: 1 } }
+      { $inc: { earnings: booking.driverEarning, totalRides: 1 } }
     );
   }
 

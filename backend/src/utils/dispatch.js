@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import Booking from "../models/Booking.js";
 import Driver from "../models/Driver.js";
 import Notification from "../models/Notification.js";
 import { haversineKm, resolvePickupCoords } from "./geo.js";
 import { notify } from "./notify.js";
+import { getCommissionPercent, payoutFor, payoutLine } from "./commission.js";
 import { buildBookingTracking, getAdminEmail, getAdminWhatsAppNumber, getAppUrl } from "./messaging.js";
 
 /**
@@ -66,8 +68,43 @@ export async function findCandidates(booking) {
   return scored.sort((a, b) => (b.driver.rating || 0) - (a.driver.rating || 0));
 }
 
+/**
+ * Real online drivers around a point, for the "finding captain" map. Only position
+ * and an opaque key are returned (no names), and only drivers who could take a ride.
+ */
+export async function nearbyDrivers({ lat, lng, vehicleType, radiusKm = 6 }) {
+  const cfg = dispatchConfig();
+  const freshSince = new Date(Date.now() - cfg.freshMinutes * 60 * 1000);
+  const busy = await busyDriverIds();
+  const drivers = await Driver.find({
+    status: { $in: ["approved", "active"] },
+    isOnline: true,
+    ...(vehicleType ? { vehicleType } : {}),
+    "location.updatedAt": { $gte: freshSince },
+    _id: { $nin: busy }
+  })
+    .select("location vehicleType")
+    .lean();
+
+  const secret = process.env.JWT_SECRET || "chalo";
+  return drivers
+    .map((driver) => ({
+      key: crypto.createHash("sha1").update(`${secret}${driver._id}`).digest("hex").slice(0, 10),
+      vehicleType: driver.vehicleType,
+      lat: driver.location.lat,
+      lng: driver.location.lng,
+      updatedAt: driver.location.updatedAt,
+      distanceKm: haversineKm({ lat, lng }, driver.location)
+    }))
+    .filter((driver) => driver.distanceKm <= radiusKm)
+    .sort((a, b) => a.distanceKm - b.distanceKm)
+    .slice(0, 25)
+    .map(({ distanceKm, ...rest }) => ({ ...rest, distanceKm: Math.round(distanceKm * 100) / 100 }));
+}
+
 async function sendOffer(booking, driver, distanceKm) {
   const tracking = buildBookingTracking(booking);
+  const percent = await getCommissionPercent();
   const away = distanceKm != null ? ` Pickup is about ${distanceKm.toFixed(1)} km from you.` : "";
 
   await Notification.create({
@@ -88,7 +125,7 @@ async function sendOffer(booking, driver, distanceKm) {
     email: driver.email,
     subject: `New ride request - ${booking.bookingId}`,
     cta: { label: "Open driver dashboard", url: `${getAppUrl()}/driver/dashboard` },
-    smsBody: `New ride ${booking.bookingId}: ${booking.pickup} to ${booking.destination}. Rs ${booking.totalAmount}.${away} Reply in your driver dashboard.`,
+    smsBody: `New ride ${booking.bookingId}: ${booking.pickup} to ${booking.destination}. Fare Rs ${booking.totalAmount}, you get Rs ${payoutFor(booking, percent).driverEarning}.${away} Reply in your driver dashboard.`,
     body:
       `NEW RIDE REQUEST - please accept or reject in your driver dashboard.\n` +
       `Booking: ${booking.bookingId}\n` +
@@ -96,6 +133,7 @@ async function sendOffer(booking, driver, distanceKm) {
       `Drop: ${booking.destination}\n` +
       (distanceKm != null ? `Distance to pickup: ${distanceKm.toFixed(1)} km from your location\n` : "") +
       `Fare: Rs ${booking.totalAmount}\n` +
+      `Your earning: ${payoutLine(booking, percent)}\n` +
       `Customer: ${booking.customerName || "Guest"} (${booking.customerPhone || "number not shared"})\n` +
       (tracking.pickupPinLink ? `Customer location: ${tracking.pickupPinLink}\n` : "") +
       `Route map: ${tracking.routeLink}\n` +

@@ -457,6 +457,31 @@ export async function sendDriverPassword(req, res) {
   });
 }
 
+/** The admin types a new password for a driver (for example one the driver chose over the phone). */
+export async function setDriverPassword(req, res) {
+  const password = String(req.body?.password || "");
+  if (password.length < 8 || password.length > 128) {
+    return res.status(400).json({ message: "Password must be 8 to 128 characters long." });
+  }
+  const driver = await Driver.findById(req.params.id);
+  if (!driver) return res.status(404).json({ message: "Driver not found." });
+
+  driver.password = await bcrypt.hash(password, 10);
+  driver.passwordUpdatedAt = new Date();
+  await driver.save();
+
+  // The new password is never emailed; the admin passes it on. The driver is only told it changed.
+  await notify({
+    audience: "driver",
+    event: "driver_password_changed",
+    email: driver.email,
+    subject: "Your driver password was changed",
+    body: `Hi ${driver.name}, your Chalo Omkareshwar driver password was changed by the admin. Ask the admin for the new password, then change it from your dashboard profile.`
+  });
+
+  res.json({ success: true, message: `Password changed for ${driver.name}. Share the new password with them yourself.` });
+}
+
 export async function getChannels(_req, res) {
   res.json({
     channels: getChannelStatus(),

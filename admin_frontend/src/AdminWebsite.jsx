@@ -630,6 +630,7 @@ function DashboardPage({ view = "dashboard" }) {
   const [notifications, setNotifications] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [applications, setApplications] = useState([]);
+  const [passwordEditor, setPasswordEditor] = useState(null); // { id, name, value }
   const [rejecting, setRejecting] = useState(null); // { kind: "driver" | "application", id, reason }
   const [ticketNotes, setTicketNotes] = useState({});
   const [reviews, setReviews] = useState([]);
@@ -1175,6 +1176,21 @@ function DashboardPage({ view = "dashboard" }) {
     });
   };
 
+  /** The admin types a new password for the driver (for example one agreed over the phone). */
+  const saveDriverPassword = async () => {
+    const value = passwordEditor?.value || "";
+    if (value.length < 8) {
+      setFeedback({ type: "error", message: "The new password must be at least 8 characters." });
+      return;
+    }
+    const result = await runAction(() => api.put(`/admin/dashboard/drivers/${passwordEditor.id}/password`, { password: value }), {
+      failure: "Could not change this driver's password."
+    });
+    if (!result) return;
+    setFeedback({ type: "success", message: result.data?.message || "Password changed." });
+    setPasswordEditor(null);
+  };
+
   /** Opens a driver's private document. It is fetched with the admin token, so the link cannot be shared. */
   const openDriverDocument = async (path) => {
     try {
@@ -1366,6 +1382,17 @@ function DashboardPage({ view = "dashboard" }) {
                   type="number"
                   value={pricing.taxesPercent ?? 5}
                   onChange={(e) => setPricing((current) => ({ ...current, taxesPercent: Number(e.target.value) }))}
+                />
+              </label>
+              <label>
+                Platform commission % (taken from each ride)
+                <input
+                  type="number"
+                  min="0"
+                  max="50"
+                  step="0.1"
+                  value={pricing.commissionPercent ?? 3}
+                  onChange={(e) => setPricing((current) => ({ ...current, commissionPercent: e.target.value === "" ? "" : Number(e.target.value) }))}
                 />
               </label>
               <label>
@@ -2032,6 +2059,9 @@ function DashboardPage({ view = "dashboard" }) {
                   <button className="mini-button" type="button" onClick={() => sendDriverPassword(item._id, item.name)}>
                     Send password
                   </button>
+                  <button className="mini-button" type="button" onClick={() => setPasswordEditor({ id: item._id, name: item.name, value: "" })}>
+                    Set new password
+                  </button>
                   <button className="mini-button danger" type="button" onClick={() => setRejecting({ kind: "driver", id: item._id, reason: "" })}>
                     Reject
                   </button>
@@ -2055,6 +2085,24 @@ function DashboardPage({ view = "dashboard" }) {
                 {item.status === "rejected" && item.rejectionReason ? (
                   <div className="doc-row">
                     <span>Rejected: {item.rejectionReason}</span>
+                  </div>
+                ) : null}
+                {passwordEditor?.id === item._id ? (
+                  <div className="reject-row">
+                    <input
+                      autoFocus
+                      type="text"
+                      autoComplete="off"
+                      placeholder={`New password for ${item.name} (at least 8 characters)`}
+                      value={passwordEditor.value}
+                      onChange={(e) => setPasswordEditor({ ...passwordEditor, value: e.target.value })}
+                    />
+                    <button className="mini-button" type="button" onClick={saveDriverPassword}>
+                      Save password
+                    </button>
+                    <button className="mini-button" type="button" onClick={() => setPasswordEditor(null)}>
+                      Cancel
+                    </button>
                   </div>
                 ) : null}
                 {rejecting?.kind === "driver" && rejecting.id === item._id ? (

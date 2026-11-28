@@ -85,6 +85,13 @@ export const loginLimiter = rateLimit({
   skipSuccessfulRequests: true
 });
 
+/** Map lookups (place suggestions, routes) are called while typing, so they get their own, higher ceiling. */
+export const placesLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: Number(process.env.RATE_LIMIT_PLACES_PER_MIN || 120)
+});
+
 /** Account creation and applications. */
 export const signupLimiter = rateLimit({
   ...base,

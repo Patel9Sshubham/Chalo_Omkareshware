@@ -5,19 +5,26 @@ import {
   getDriverBookings,
   getDriverDashboard,
   collectRidePayment,
+  forgotDriverPassword,
   loginDriver,
+  resetDriverPassword,
+  updateDriverProfile,
   respondToBooking,
   setPresence,
   updatePresenceLocation,
   updateDriverLocation,
   updateRideStatus
 } from "../controllers/driverController.js";
+import { otpLimiter } from "../middleware/security.js";
 import { protectDriver } from "../middleware/driverAuth.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
 const router = Router();
 
 router.post("/login", asyncHandler(loginDriver));
+router.post("/forgot-password", otpLimiter(8), asyncHandler(forgotDriverPassword));
+router.post("/reset-password", otpLimiter(20), asyncHandler(resetDriverPassword));
+router.patch("/profile", protectDriver, asyncHandler(updateDriverProfile));
 router.put("/password", protectDriver, asyncHandler(changeDriverPassword));
 router.patch("/presence", protectDriver, asyncHandler(setPresence));
 router.patch("/presence/location", protectDriver, asyncHandler(updatePresenceLocation));

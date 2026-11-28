@@ -1,10 +1,11 @@
 import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
 import Driver from "../models/Driver.js";
 import Booking from "../models/Booking.js";
 import Notification from "../models/Notification.js";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
-import { clearLoginFailures, lockedResponse, lockRemainingSeconds, recordLoginFailure } from "../middleware/security.js";
+import { attemptsLeft, clearLoginFailures, lockedResponse, lockRemainingSeconds, recordLoginFailure } from "../middleware/security.js";
 import { settleBookingPayment } from "../utils/settlement.js";
 import { dispatchConfig, offerToNext } from "../utils/dispatch.js";
 import {
@@ -30,7 +31,8 @@ function riderPayLine(booking) {
   if (booking.paymentChoice === "online") return "Paid online";
   return "Pay cash to the driver";
 }
-import { notifyAll } from "../utils/notify.js";
+import { notify, notifyAll } from "../utils/notify.js";
+import { getCommissionPercent, payoutFor, payoutLine, withPayout, round2 } from "../utils/commission.js";
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -73,6 +75,13 @@ export async function applyDriver(req, res) {
 
   if (!name || !mobile || !email || !vehicleType || !vehicleNumber || !licenseNumber || !aadharNumber) {
     return res.status(400).json({ message: "All driver fields are required." });
+  }
+
+  if (!/^[6-9]\d{9}$/.test(String(mobile).trim())) {
+    return res.status(400).json({ message: "Mobile number must be 10 digits and start with 6, 7, 8 or 9." });
+  }
+  if (!/^\d{12}$/.test(String(aadharNumber).trim())) {
+    return res.status(400).json({ message: "Aadhar number must be exactly 12 digits." });
   }
 
   if (!password || String(password).length < MIN_PASSWORD_LENGTH) {
@@ -197,7 +206,12 @@ export async function loginDriver(req, res) {
   // which mobile numbers are registered.
   const invalid = () => {
     recordLoginFailure(lockKey);
-    return res.status(401).json({ message: "Invalid mobile number or password." });
+    const left = attemptsLeft(lockKey);
+    if (lockRemainingSeconds(lockKey)) return lockedResponse(res, lockRemainingSeconds(lockKey));
+    return res.status(401).json({
+      message: `Invalid mobile number or password. ${left} attempt${left === 1 ? "" : "s"} left before this account is locked.`,
+      attemptsLeft: left
+    });
   };
 
   if (!driver) return invalid();
@@ -270,6 +284,142 @@ export async function changeDriverPassword(req, res) {
   res.json({ success: true, message: "Password updated successfully." });
 }
 
+const OTP_MINUTES = 10;
+const OTP_MAX_TRIES = 5;
+const hashOtp = (driverId, otp) => crypto.createHash("sha256").update(`${process.env.JWT_SECRET}|${driverId}|${otp}`).digest("hex");
+
+/** A driver can be found by registered mobile number or email. */
+async function findDriverByIdentifier(identifier, select = "") {
+  const value = String(identifier || "").trim().slice(0, 120);
+  if (!value) return null;
+  if (value.includes("@")) return Driver.findOne({ email: value.toLowerCase() }).select(select);
+  const digits = normalizePhoneNumber(value).replace(/^\+\d{2}/, "");
+  return Driver.findOne({ $or: [{ mobile: value }, { mobile: digits }] }).select(select);
+}
+
+/** Step 1 of "forgot password": emails a 6-digit OTP to the address on the driver's account. */
+export async function forgotDriverPassword(req, res) {
+  // The same answer is given whether or not the account exists, so this cannot be used to find drivers.
+  const generic = {
+    success: true,
+    message: `If that mobile number or email belongs to a driver account, a 6-digit OTP has been sent to its registered email. It is valid for ${OTP_MINUTES} minutes.`
+  };
+  const driver = await findDriverByIdentifier(req.body?.identifier, "+resetOtpHash +resetOtpSentAt");
+  if (!driver) return res.json(generic);
+  if (driver.resetOtpSentAt && Date.now() - driver.resetOtpSentAt.getTime() < 60 * 1000) return res.json(generic);
+
+  const otp = String(crypto.randomInt(100000, 1000000));
+  driver.resetOtpHash = hashOtp(driver._id, otp);
+  driver.resetOtpExpires = new Date(Date.now() + OTP_MINUTES * 60 * 1000);
+  driver.resetOtpAttempts = 0;
+  driver.resetOtpSentAt = new Date();
+  await driver.save();
+
+  // Sent in the background: the answer must not wait for the mail provider (and must look the same for unknown accounts).
+  notify({
+    audience: "driver",
+    event: "driver_password_otp",
+    email: driver.email,
+    subject: "Your Chalo Omkareshwar password reset OTP",
+    body:
+      `Hi ${driver.name},\n\nYour OTP to reset your driver password is ${otp}.\n` +
+      `It is valid for ${OTP_MINUTES} minutes. If you did not ask for this, ignore this email: your password has not changed.\n\n` +
+      `Never share this OTP with anyone.`,
+    logBody: "Password reset OTP sent (code not stored)."
+  }).catch((error) => console.error("OTP email failed:", error.message));
+
+  res.json(generic);
+}
+
+/** Step 2: checks the OTP and sets the new password. Five wrong OTPs cancel it. */
+export async function resetDriverPassword(req, res) {
+  const { identifier, otp, newPassword } = req.body || {};
+  if (!identifier || !otp || !newPassword) {
+    return res.status(400).json({ message: "Enter the OTP and your new password." });
+  }
+  if (String(newPassword).length < MIN_PASSWORD_LENGTH || String(newPassword).length > 128) {
+    return res.status(400).json({ message: `New password must be ${MIN_PASSWORD_LENGTH} to 128 characters.` });
+  }
+
+  const expired = () => res.status(400).json({ message: "That OTP has expired or was not requested. Ask for a new one." });
+  const driver = await findDriverByIdentifier(identifier, "+resetOtpHash +resetOtpExpires +resetOtpAttempts +password");
+  if (!driver || !driver.resetOtpHash || !driver.resetOtpExpires || driver.resetOtpExpires < new Date()) return expired();
+
+  if ((driver.resetOtpAttempts || 0) >= OTP_MAX_TRIES) {
+    driver.resetOtpHash = "";
+    await driver.save();
+    return res.status(400).json({ message: "Too many wrong OTP attempts. Ask for a new OTP." });
+  }
+
+  const given = Buffer.from(hashOtp(driver._id, String(otp).trim()));
+  const stored = Buffer.from(driver.resetOtpHash);
+  if (given.length !== stored.length || !crypto.timingSafeEqual(given, stored)) {
+    driver.resetOtpAttempts = (driver.resetOtpAttempts || 0) + 1;
+    const left = OTP_MAX_TRIES - driver.resetOtpAttempts;
+    if (left <= 0) driver.resetOtpHash = "";
+    await driver.save();
+    return res.status(400).json({
+      message: left > 0 ? `Wrong OTP. ${left} attempt${left === 1 ? "" : "s"} left.` : "Too many wrong OTP attempts. Ask for a new OTP."
+    });
+  }
+
+  driver.password = await bcrypt.hash(String(newPassword), 10);
+  driver.passwordUpdatedAt = new Date();
+  driver.resetOtpHash = "";
+  driver.resetOtpExpires = null;
+  driver.resetOtpAttempts = 0;
+  await driver.save();
+
+  // A reset also lifts any "too many wrong passwords" lock on this account.
+  clearLoginFailures(`driver:${driver.mobile}`);
+  clearLoginFailures(`driver:${normalizePhoneNumber(driver.mobile).replace(/^\+\d{2}/, "")}`);
+
+  await notify({
+    audience: "driver",
+    event: "driver_password_changed",
+    email: driver.email,
+    subject: "Your driver password was changed",
+    body: `Hi ${driver.name}, your Chalo Omkareshwar driver password was just reset with an OTP.\nIf this was not you, contact the admin immediately.`
+  });
+
+  res.json({ success: true, message: "Password updated. You can sign in with your new password." });
+}
+
+/** The driver edits their own contact details. Vehicle, licence and Aadhar changes go through the admin. */
+export async function updateDriverProfile(req, res) {
+  const { name, email, address, experienceYears } = req.body || {};
+  const driver = await Driver.findById(req.driver._id);
+  if (!driver) return res.status(404).json({ message: "Driver not found." });
+
+  if (name !== undefined) {
+    const value = String(name).trim();
+    if (value.length < 3 || value.length > 60 || /[^A-Za-z\u0900-\u097F .'-]/.test(value)) {
+      return res.status(400).json({ message: "Enter your full name using letters only." });
+    }
+    driver.name = value;
+  }
+  if (email !== undefined) {
+    const value = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value)) return res.status(400).json({ message: "Enter a valid email address." });
+    const taken = await Driver.findOne({ email: value, _id: { $ne: driver._id } }).select("_id");
+    if (taken) return res.status(409).json({ message: "Another driver already uses that email." });
+    driver.email = value;
+  }
+  if (address !== undefined) {
+    const value = String(address).trim();
+    if (value.length < 3 || value.length > 200) return res.status(400).json({ message: "Enter your town or area." });
+    driver.address = value;
+  }
+  if (experienceYears !== undefined) {
+    const value = Number(experienceYears);
+    if (!Number.isInteger(value) || value < 0 || value > 60) return res.status(400).json({ message: "Experience must be a whole number from 0 to 60." });
+    driver.experienceYears = value;
+  }
+
+  await driver.save();
+  res.json({ success: true, message: "Profile updated.", driver: publicDriver(driver), profile: { address: driver.address, experienceYears: driver.experienceYears } });
+}
+
 export async function getDriverDashboard(req, res) {
   const driver = req.driver;
   const bookings = await Booking.find({ driver: driver._id })
@@ -279,17 +429,20 @@ export async function getDriverDashboard(req, res) {
   const activeBookings = bookings.filter((booking) => ["pending", "driver_assigned", "driver_reached", "ride_started"].includes(booking.status));
   const completedBookings = bookings.filter((booking) => booking.status === "ride_completed" || booking.status === "payment_settled");
 
+  const percent = await getCommissionPercent();
+  const net = (booking) => payoutFor(booking, percent).driverEarning;
   const stats = {
-    todaysEarnings: completedBookings.reduce((sum, booking) => sum + booking.totalAmount, 0),
-    weeklyEarnings: bookings.slice(0, 7).reduce((sum, booking) => sum + booking.totalAmount, 0),
-    monthlyEarnings: bookings.slice(0, 30).reduce((sum, booking) => sum + booking.totalAmount, 0),
+    commissionPercent: percent,
+    todaysEarnings: round2(completedBookings.reduce((sum, booking) => sum + net(booking), 0)),
+    weeklyEarnings: round2(bookings.slice(0, 7).reduce((sum, booking) => sum + net(booking), 0)),
+    monthlyEarnings: round2(bookings.slice(0, 30).reduce((sum, booking) => sum + net(booking), 0)),
     totalEarnings: driver.earnings || 0,
     activeRequests: activeBookings.length,
     completedRides: completedBookings.length,
     avgRating: driver.rating || 0
   };
 
-  res.json({ driver, bookings, stats });
+  res.json({ driver, bookings: bookings.map((booking) => withPayout(booking, percent)), stats });
 }
 
 export async function respondToBooking(req, res) {
@@ -321,7 +474,9 @@ export async function respondToBooking(req, res) {
     booking.driverVehicleNumber = req.driver.vehicleNumber;
     // The driver's phone position at the moment of accepting, so the rider's email can show where the driver is.
     const point = parsePoint(req.body?.location);
+    const lastKnown = req.driver.location?.lat != null && req.driver.location.updatedAt && Date.now() - new Date(req.driver.location.updatedAt).getTime() < dispatchConfig().freshMinutes * 60 * 1000 ? req.driver.location : null;
     if (point) booking.driverLocation = { ...point, updatedAt: new Date() };
+    else if (lastKnown) booking.driverLocation = { lat: lastKnown.lat, lng: lastKnown.lng, accuracy: lastKnown.accuracy ?? null, updatedAt: lastKnown.updatedAt };
   } else {
     // Pass the ride to the next nearest driver who has not already turned it down.
     booking.rejectedBy = [...(booking.rejectedBy || []), req.driver._id];
@@ -360,6 +515,7 @@ export async function respondToBooking(req, res) {
     driver: req.driver._id
   });
 
+  const driverPercent = await getCommissionPercent();
   const tracking = buildBookingTracking(booking);
   const riderPhone = booking.customerPhone || booking.user?.phone || "";
   const routeLine = `${booking.pickup} -> ${booking.destination}`;
@@ -388,6 +544,7 @@ export async function respondToBooking(req, res) {
           `\nPickup: ${booking.pickup}\n` +
           `Drop: ${booking.destination}\n` +
           `Fare: Rs ${booking.totalAmount} (${booking.paymentChoice === "online" ? "Online" : "Collect cash"})\n` +
+          `Your earning: ${payoutLine(booking, driverPercent)}\n` +
           (locationLink
             ? `Customer live location: ${locationLink}\n`
             : `Customer has not shared a live location. Use pickup map: ${tracking.pickupLink}\n`) +
@@ -458,7 +615,8 @@ export async function respondToBooking(req, res) {
 
 export async function getDriverBookings(req, res) {
   const bookings = await Booking.find({ driver: req.driver._id }).sort({ createdAt: -1 }).populate("user", "name phone email");
-  res.json({ bookings });
+  const percent = await getCommissionPercent();
+  res.json({ bookings: bookings.map((booking) => withPayout(booking, percent)) });
 }
 
 /**
@@ -529,9 +687,27 @@ export async function updateRideStatus(req, res) {
     return res.status(404).json({ message: "Booking not found." });
   }
 
-  const booking = await Booking.findOne({ _id: req.params.id, driver: req.driver._id }).populate("user", "name phone email");
+  const booking = await Booking.findOne({ _id: req.params.id, driver: req.driver._id })
+    .select("+startPin")
+    .populate("user", "name phone email");
   if (!booking) {
     return res.status(404).json({ message: "Booking not found." });
+  }
+
+  // The ride only starts when the driver types the 4-digit PIN the rider shows them.
+  if (next === "ride_started" && allowedFrom.includes(booking.status)) {
+    const MAX_ATTEMPTS = 5;
+    if ((booking.pinAttempts || 0) >= MAX_ATTEMPTS) {
+      return res.status(423).json({ message: "Too many wrong PIN attempts. Ask the rider to cancel and book again, or contact support." });
+    }
+    const entered = String(req.body?.pin || "").trim();
+    if (!booking.startPin || entered !== booking.startPin) {
+      booking.pinAttempts = (booking.pinAttempts || 0) + 1;
+      await booking.save();
+      const left = MAX_ATTEMPTS - booking.pinAttempts;
+      return res.status(400).json({ message: left > 0 ? `Wrong PIN. Ask the rider for the 4-digit PIN on their screen. ${left} attempt(s) left.` : "Too many wrong PIN attempts." });
+    }
+    booking.tripStartedAt = new Date();
   }
 
   if (!allowedFrom.includes(booking.status)) {
@@ -541,6 +717,7 @@ export async function updateRideStatus(req, res) {
   booking.status = next;
   if (next === "ride_completed") {
     booking.shareLocation = false;
+    booking.tripCompletedAt = new Date();
   }
   await booking.save();
 
