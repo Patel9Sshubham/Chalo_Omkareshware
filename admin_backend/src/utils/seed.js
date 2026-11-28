@@ -174,7 +174,7 @@ export async function seedInitialData() {
     });
   }
 
-  if ((await Listing.countDocuments()) === 0) {
+  if (process.env.SEED_DEMO_DATA === "true" && (await Listing.countDocuments()) === 0) {
     await Listing.insertMany(defaultListings);
   }
 
@@ -217,7 +217,7 @@ export async function seedInitialData() {
     });
   }
 
-  if ((await BlogPost.countDocuments()) === 0) {
+  if (process.env.SEED_DEMO_DATA === "true" && (await BlogPost.countDocuments()) === 0) {
     await BlogPost.insertMany(defaultBlogs);
   }
 }

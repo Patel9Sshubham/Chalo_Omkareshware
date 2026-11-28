@@ -1,0 +1,94 @@
+# Chalo Omkareshwar - production stack (works as-is on Coolify, or with `docker compose up -d --build`).
+#
+# Four containers:
+#   web         user website (nginx, static build)      -> give it your main domain, e.g. chaloomkareshwar.in
+#   admin_web   admin website (nginx, static build)     -> give it an admin domain, e.g. admin.chaloomkareshwar.in
+#   backend     user API (Node)                          -> internal only, reached through web at /api
+#   admin_backend admin API (Node)                       -> internal only, reached through admin_web at /api
+#
+# MongoDB is NOT in this file: use a managed cluster (MongoDB Atlas, with backups on) and put its URI in MONGO_URI.
+
+x-shared-env: &shared-env
+  NODE_ENV: production
+  MONGO_URI: ${MONGO_URI:?Set MONGO_URI to your production MongoDB connection string}
+  JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a random string of 32+ characters}
+  ADMIN_NAME: ${ADMIN_NAME:-Admin}
+  ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL (the first admin login)}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD (first admin password, 10+ characters)}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public website address, e.g. https://chaloomkareshwar.in}
+  NOTIFY_CHANNELS: ${NOTIFY_CHANNELS:-email}
+  ADMIN_ALERT_EMAIL: ${ADMIN_ALERT_EMAIL:?Set ADMIN_ALERT_EMAIL (booking alerts and error alerts go here)}
+  ADMIN_WHATSAPP_NUMBER: ${ADMIN_WHATSAPP_NUMBER:-}
+  DEFAULT_COUNTRY_CODE: ${DEFAULT_COUNTRY_CODE:-91}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  SMTP_REPLY_TO: ${SMTP_REPLY_TO:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  FAST2SMS_API_KEY: ${FAST2SMS_API_KEY:-}
+  WHATSAPP_ACCOUNT_SID: ${WHATSAPP_ACCOUNT_SID:-}
+  WHATSAPP_AUTH_TOKEN: ${WHATSAPP_AUTH_TOKEN:-}
+  WHATSAPP_FROM_NUMBER: ${WHATSAPP_FROM_NUMBER:-}
+  PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-false}
+  DISPATCH_MAX_KM: ${DISPATCH_MAX_KM:-10}
+  DISPATCH_OFFER_SECONDS: ${DISPATCH_OFFER_SECONDS:-120}
+  DISPATCH_EXPIRE_MINUTES: ${DISPATCH_EXPIRE_MINUTES:-15}
+  BUSINESS_NAME: ${BUSINESS_NAME:-Chalo Omkareshwar}
+  BUSINESS_LEGAL_NAME: ${BUSINESS_LEGAL_NAME:-}
+  SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+  SUPPORT_PHONE: ${SUPPORT_PHONE:-}
+  BUSINESS_ADDRESS: ${BUSINESS_ADDRESS:-}
+  GRIEVANCE_OFFICER_NAME: ${GRIEVANCE_OFFICER_NAME:-}
+  GRIEVANCE_OFFICER_EMAIL: ${GRIEVANCE_OFFICER_EMAIL:-}
+  LEGAL_JURISDICTION: ${LEGAL_JURISDICTION:-}
+  CANCELLATION_FEE_MIN: ${CANCELLATION_FEE_MIN:-20}
+  CANCELLATION_FEE_PERCENT: ${CANCELLATION_FEE_PERCENT:-15}
+  SEED_DEMO_DATA: "false"
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+  TRUST_PROXY: ${TRUST_PROXY:-1}
+
+services:
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      <<: *shared-env
+      PORT: 4000
+    expose:
+      - "4000"
+
+  admin_backend:
+    build: ./admin_backend
+    restart: unless-stopped
+    environment:
+      <<: *shared-env
+      PORT: 4001
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-8388608}
+      JSON_BODY_LIMIT: ${ADMIN_JSON_BODY_LIMIT:-25mb}
+    expose:
+      - "4001"
+
+  web:
+    build: ./Frontend
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: backend
+      BACKEND_PORT: "4000"
+    depends_on:
+      - backend
+    expose:
+      - "80"
+
+  admin_web:
+    build: ./admin_frontend
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: admin_backend
+      BACKEND_PORT: "4001"
+    depends_on:
+      - admin_backend
+    expose:
+      - "80"
+

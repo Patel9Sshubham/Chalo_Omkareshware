@@ -10,8 +10,16 @@ import TableBooking from "../models/TableBooking.js";
 import MessageLog from "../models/MessageLog.js";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
-import { buildBookingTracking, getAdminEmail, getAdminWhatsAppNumber } from "../utils/messaging.js";
+import {
+  buildBookingTracking,
+  buildTrackingCta,
+  describeDriverForRider,
+  getAdminEmail,
+  getAdminWhatsAppNumber
+} from "../utils/messaging.js";
 import { getChannelStatus, notify, notifyAll } from "../utils/notify.js";
+import { getReplyToAddress, verifyEmailConnection } from "../utils/channels/email.js";
+import { settleBookingPayment, settleTableBookingPayment } from "../utils/settlement.js";
 
 export async function summary(req, res) {
   const [
@@ -127,11 +135,17 @@ export async function updateBookingStatus(req, res) {
   }
 
   booking.status = normalizedStatus;
+  if (normalizedStatus === "ride_completed") booking.shareLocation = false;
   if (driverId) booking.driver = driverId;
   if (driverName) booking.driverName = driverName;
   if (driverContact) booking.driverContact = driverContact;
   if (driverVehicleNumber) booking.driverVehicleNumber = driverVehicleNumber;
   await booking.save();
+
+  // "Payment settled" means the money is in: record it once, with earnings and receipt.
+  if (normalizedStatus === "payment_settled") {
+    await settleBookingPayment(booking);
+  }
 
   const tracking = buildBookingTracking(booking);
 
@@ -171,19 +185,61 @@ export async function updateBookingStatus(req, res) {
       phone: booking.user?.phone,
       email: booking.user?.email,
       subject: `Your ride is ${tracking.statusLabel} - ${booking.bookingId}`,
+      cta: buildTrackingCta(),
       smsBody:
         `Booking ${booking.bookingId} is now ${tracking.statusLabel}. ` +
         `Driver ${booking.driverName || "assigned"} ${booking.driverContact || ""} ${booking.driverVehicleNumber || ""}`.trim(),
       body:
         `Your booking ${booking.bookingId} is now ${tracking.statusLabel}.\n` +
-        `Driver: ${booking.driverName || "Assigned"}\n` +
-        `Vehicle: ${booking.driverVehicleNumber || "Pending"}\n` +
+        `${describeDriverForRider(booking)}\n` +
         `Pickup: ${booking.pickup}\n` +
         `Destination: ${booking.destination}\n` +
-        `Track route: ${tracking.routeLink}`
+        `Route map: ${tracking.routeLink}`
     }
   ]);
 
+  res.json({ booking });
+}
+
+const RESETTABLE_PAYMENT_STATUSES = ["pending", "failed"];
+
+/** Admin confirms a ride payment arrived (cash, or a QR payment checked in the UPI app). */
+export async function updateBookingPayment(req, res) {
+  const booking = await Booking.findById(req.params.id).populate("user", "name email phone role");
+  if (!booking) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  const action = String(req.body?.action || "received");
+  if (action === "received") {
+    if (booking.status === "cancelled") {
+      return res.status(409).json({ message: "This booking is cancelled." });
+    }
+    await settleBookingPayment(booking, { reference: req.body?.reference });
+  } else if (RESETTABLE_PAYMENT_STATUSES.includes(action)) {
+    if (booking.paymentStatus === "paid") {
+      return res.status(409).json({ message: "A received payment cannot be reverted here." });
+    }
+    booking.paymentStatus = action;
+    await booking.save();
+    await Payment.findOneAndUpdate({ bookingId: booking.bookingId }, { status: action });
+  } else {
+    return res.status(400).json({ message: "Invalid payment action." });
+  }
+
+  res.json({ booking });
+}
+
+export async function updateTableBookingPayment(req, res) {
+  const booking = await TableBooking.findById(req.params.id);
+  if (!booking) {
+    return res.status(404).json({ message: "Table booking not found." });
+  }
+  if (booking.status === "cancelled") {
+    return res.status(409).json({ message: "This booking is cancelled." });
+  }
+
+  await settleTableBookingPayment(booking, { reference: req.body?.reference });
   res.json({ booking });
 }
 
@@ -296,12 +352,20 @@ export async function getMessageLog(req, res) {
 
 export async function updateDriverStatus(req, res) {
   const { status } = req.body;
+  const reason = String(req.body?.reason || "").trim().slice(0, 400);
   const allowed = ["pending", "under_review", "approved", "rejected", "active"];
   if (!allowed.includes(status)) {
     return res.status(400).json({ message: "Invalid driver status." });
   }
+  if (status === "rejected" && !reason) {
+    return res.status(400).json({ message: "Write a short reason so the driver knows what to fix." });
+  }
 
-  const driver = await Driver.findByIdAndUpdate(req.params.id, { status }, { new: true }).select("+password");
+  const driver = await Driver.findByIdAndUpdate(
+    req.params.id,
+    { status, rejectionReason: status === "rejected" ? reason : "" },
+    { new: true }
+  ).select("+password");
   if (!driver) {
     return res.status(404).json({ message: "Driver not found." });
   }
@@ -325,6 +389,7 @@ export async function updateDriverStatus(req, res) {
     subject: `Driver account ${status.replace(/_/g, " ")}`,
     body:
       `Hi ${driver.name}, your Chalo Omkareshwar driver account is now ${status.replace(/_/g, " ")}.\n` +
+      (status === "rejected" ? `Reason: ${reason}\nYou can fix this and apply again, or reply to this email with questions.\n` : "") +
       (canSignIn
         ? `Sign in at the driver login with your mobile number ${driver.mobile} and your password.`
         : approved
@@ -392,6 +457,31 @@ export async function sendDriverPassword(req, res) {
   });
 }
 
+/** The admin types a new password for a driver (for example one the driver chose over the phone). */
+export async function setDriverPassword(req, res) {
+  const password = String(req.body?.password || "");
+  if (password.length < 8 || password.length > 128) {
+    return res.status(400).json({ message: "Password must be 8 to 128 characters long." });
+  }
+  const driver = await Driver.findById(req.params.id);
+  if (!driver) return res.status(404).json({ message: "Driver not found." });
+
+  driver.password = await bcrypt.hash(password, 10);
+  driver.passwordUpdatedAt = new Date();
+  await driver.save();
+
+  // The new password is never emailed; the admin passes it on. The driver is only told it changed.
+  await notify({
+    audience: "driver",
+    event: "driver_password_changed",
+    email: driver.email,
+    subject: "Your driver password was changed",
+    body: `Hi ${driver.name}, your Chalo Omkareshwar driver password was changed by the admin. Ask the admin for the new password, then change it from your dashboard profile.`
+  });
+
+  res.json({ success: true, message: `Password changed for ${driver.name}. Share the new password with them yourself.` });
+}
+
 export async function getChannels(_req, res) {
   res.json({
     channels: getChannelStatus(),
@@ -400,4 +490,41 @@ export async function getChannels(_req, res) {
       email: getAdminEmail() || null
     }
   });
+}
+
+/**
+ * "Send test email" button in the admin Message Outbox. Checks the SMTP login
+ * first so a wrong password is reported in plain words, then sends a real email.
+ */
+export async function sendTestEmail(req, res) {
+  const to = String(req.body?.to || "").trim();
+  if (!/^\S+@\S+\.\S+$/.test(to)) {
+    return res.status(400).json({ message: "Enter a valid email address." });
+  }
+
+  const connection = await verifyEmailConnection();
+  if (!connection.ok) {
+    return res.status(400).json({
+      message: `Email is not ready: ${connection.reason}`,
+      configured: false
+    });
+  }
+
+  const [result] = await notify({
+    audience: "admin",
+    event: "test_email",
+    email: to,
+    subject: "Chalo Omkareshwar test email",
+    body:
+      "This is a test email from the Chalo Omkareshwar admin panel.\n" +
+      "If you can read this, ride and booking emails will reach you.\n" +
+      `Reply-to: ${getReplyToAddress() || "not set"}\n` +
+      "Try replying to this message: the reply goes to the address above."
+  });
+
+  if (!result || result.status !== "sent") {
+    return res.status(502).json({ message: `Email could not be sent: ${result?.reason || result?.status || "unknown error"}`, result });
+  }
+
+  res.json({ success: true, message: `Test email sent to ${to}.`, replyTo: getReplyToAddress() });
 }

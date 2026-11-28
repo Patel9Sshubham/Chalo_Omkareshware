@@ -18,6 +18,9 @@ const listingSchema = new mongoose.Schema(
     contactNumber: { type: String, default: "" },
     whatsappNumber: { type: String, default: "" },
     mapsLocation: { type: String, default: "" },
+    // Exact position (optional). Used to find the nearest driver when a rider books a pickup from this place.
+    latitude: { type: Number, default: null },
+    longitude: { type: Number, default: null },
     website: { type: String, default: "" },
     address: { type: String, default: "" },
     cuisineType: { type: String, default: "" },

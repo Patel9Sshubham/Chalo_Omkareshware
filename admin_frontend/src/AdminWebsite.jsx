@@ -128,6 +128,7 @@ function Shell({ children }) {
     "/pricing": "Price Management",
     "/users": "Users",
     "/drivers": "Drivers",
+    "/applications": "Business Applications",
     "/bookings": "Bookings",
     "/tables": "Table Bookings",
     "/payments": "Payments",
@@ -245,6 +246,137 @@ function LoginPage() {
   );
 }
 
+/** Offline payments: the QR code customers scan, with the UPI id shown next to it. */
+function PaymentSettingsCard() {
+  const [form, setForm] = useState({ qrEnabled: false, qrImageUrl: "", upiId: "", payeeName: "", instructions: "" });
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api
+      .get("/admin/settings/payment")
+      .then(({ data }) => setForm({ ...form, ...data.settings }))
+      .catch((err) => setError(getApiErrorMessage(err, "Unable to load payment settings.")))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setMessage("");
+    setError("");
+    try {
+      setSaving(true);
+      const { data } = await api.put("/admin/settings/payment", form);
+      setForm({ ...form, ...data.settings });
+      setMessage(data.message || "Payment settings saved.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Unable to save payment settings."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="settings-card settings-payment-card" onSubmit={submit}>
+      <div className="settings-card-head">
+        <div>
+          <span className="eyebrow">Payments</span>
+          <h3>Scan &amp; pay QR code</h3>
+          <p>
+            Upload your own QR code. Customers see it after booking a ride or a table, pay with any UPI app and send you the
+            transaction number. Cash stays available, and online payment shows as coming soon.
+          </p>
+        </div>
+        {form.qrImageUrl ? <img className="settings-qr-preview" src={resolveMediaSrc(form.qrImageUrl)} alt="Payment QR code" /> : null}
+      </div>
+
+      <div className="settings-grid">
+        <label className="settings-field settings-field-wide">
+          <span>QR code image</span>
+          <input
+            className="settings-file"
+            type="file"
+            accept="image/*"
+            disabled={uploading || loading}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                setUploading(true);
+                setError("");
+                const url = await uploadImageToServer(file, "payment-qr");
+                setForm((current) => ({ ...current, qrImageUrl: url }));
+                setMessage("QR code uploaded. Press Save payment settings to publish it.");
+              } catch (err) {
+                setError(getApiErrorMessage(err, "Unable to upload the QR code."));
+              } finally {
+                setUploading(false);
+                e.target.value = "";
+              }
+            }}
+          />
+          <small>{uploading ? "Uploading..." : "PNG or JPG of the QR code exactly as your UPI app shows it."}</small>
+        </label>
+        <label className="settings-field">
+          <span>UPI ID</span>
+          <input
+            className="settings-input"
+            value={form.upiId}
+            onChange={(e) => setForm({ ...form, upiId: e.target.value })}
+            placeholder="yourname@bank"
+          />
+        </label>
+        <label className="settings-field">
+          <span>Account / business name</span>
+          <input
+            className="settings-input"
+            value={form.payeeName}
+            onChange={(e) => setForm({ ...form, payeeName: e.target.value })}
+            placeholder="Chalo Omkareshwar"
+          />
+        </label>
+        <label className="settings-field settings-field-wide">
+          <span>Instructions for customers (optional)</span>
+          <input
+            className="settings-input"
+            value={form.instructions}
+            onChange={(e) => setForm({ ...form, instructions: e.target.value })}
+            placeholder="Pay the exact amount, then enter the UTR number."
+          />
+        </label>
+        <label className="settings-field settings-field-wide settings-toggle">
+          <input
+            type="checkbox"
+            checked={form.qrEnabled}
+            onChange={(e) => setForm({ ...form, qrEnabled: e.target.checked })}
+          />
+          <span>Show the QR payment option to customers</span>
+        </label>
+      </div>
+
+      <div className="settings-actions">
+        <button className="action-button" type="submit" disabled={saving || uploading || loading}>
+          {saving ? "Saving..." : "Save payment settings"}
+        </button>
+        {form.qrImageUrl ? (
+          <button
+            className="mini-button danger"
+            type="button"
+            onClick={() => setForm({ ...form, qrImageUrl: "", qrEnabled: false })}
+          >
+            Remove QR code
+          </button>
+        ) : null}
+      </div>
+      {message ? <p className="status-line">{message}</p> : null}
+      {error ? <p className="error-text">{error}</p> : null}
+    </form>
+  );
+}
+
 function SettingsPage() {
   const auth = useAdminAuth();
   const [profileForm, setProfileForm] = useState({ name: "", email: "", phone: "", avatar: "" });
@@ -321,8 +453,8 @@ function SettingsPage() {
         <div className="section-head settings-head">
           <div>
             <span className="eyebrow">Settings</span>
-            <h3>Admin profile and security</h3>
-            <p>Update your name, email, phone number, avatar, and password from one place.</p>
+            <h3>Admin profile, security and payments</h3>
+            <p>Update your details and password, and manage the QR code customers use to pay.</p>
           </div>
         </div>
         <div className="settings-layout">
@@ -479,6 +611,8 @@ function SettingsPage() {
             {passwordMessage ? <p className="status-line">{passwordMessage}</p> : null}
             {passwordError ? <p className="error-text">{passwordError}</p> : null}
           </form>
+
+          <PaymentSettingsCard />
         </div>
       </section>
     </Shell>
@@ -495,6 +629,9 @@ function DashboardPage({ view = "dashboard" }) {
   const [payments, setPayments] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [passwordEditor, setPasswordEditor] = useState(null); // { id, name, value }
+  const [rejecting, setRejecting] = useState(null); // { kind: "driver" | "application", id, reason }
   const [ticketNotes, setTicketNotes] = useState({});
   const [reviews, setReviews] = useState([]);
   const [reviewReplies, setReviewReplies] = useState({});
@@ -503,6 +640,9 @@ function DashboardPage({ view = "dashboard" }) {
   const [listings, setListings] = useState([]);
   const [tableBookings, setTableBookings] = useState([]);
   const [messageLog, setMessageLog] = useState({ messages: [], summary: {} });
+  const [testEmail, setTestEmail] = useState("");
+  const [testEmailBusy, setTestEmailBusy] = useState(false);
+  const [testEmailResult, setTestEmailResult] = useState(null);
   const [channels, setChannels] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -544,6 +684,8 @@ function DashboardPage({ view = "dashboard" }) {
     contactNumber: "",
     whatsappNumber: "",
     mapsLocation: "",
+    latitude: "",
+    longitude: "",
     website: "",
     cuisineType: "",
     averageCost: "",
@@ -614,6 +756,8 @@ function DashboardPage({ view = "dashboard" }) {
       api.get("/admin/pricing")
     ]);
     const [blogsRes, reviewsRes] = await Promise.all([api.get("/admin/blogs"), api.get("/admin/reviews")]);
+    const applicationsRes = await api.get("/admin/applications");
+    setApplications(applicationsRes.data.applications || []);
     const [tableBookingsRes, messagesRes, channelsRes] = await Promise.all([
       api.get("/admin/dashboard/table-bookings"),
       api.get("/admin/dashboard/messages"),
@@ -701,6 +845,8 @@ function DashboardPage({ view = "dashboard" }) {
       contactNumber: "",
       whatsappNumber: "",
       mapsLocation: "",
+      latitude: "",
+      longitude: "",
       website: "",
       cuisineType: "",
       averageCost: "",
@@ -760,8 +906,17 @@ function DashboardPage({ view = "dashboard" }) {
       nearbyHotels: splitList(listingForm.nearbyHotels),
       nearbyRestaurants: splitList(listingForm.nearbyRestaurants),
       nearbyTemples: splitList(listingForm.nearbyTemples),
-      menuHighlights: splitList(listingForm.menuHighlights)
+      menuHighlights: splitList(listingForm.menuHighlights),
+      latitude: listingForm.latitude === "" ? null : Number(listingForm.latitude),
+      longitude: listingForm.longitude === "" ? null : Number(listingForm.longitude)
     };
+    if (
+      (payload.latitude !== null && !(Math.abs(payload.latitude) <= 90)) ||
+      (payload.longitude !== null && !(Math.abs(payload.longitude) <= 180))
+    ) {
+      setFeedback({ type: "error", message: "Latitude must be between -90 and 90 and longitude between -180 and 180." });
+      return;
+    }
     if (!String(payload.name || "").trim()) {
       setFeedback({ type: "error", message: "Listing name is required." });
       return;
@@ -878,6 +1033,8 @@ function DashboardPage({ view = "dashboard" }) {
       contactNumber: item.contactNumber || "",
       whatsappNumber: item.whatsappNumber || "",
       mapsLocation: item.mapsLocation || "",
+      latitude: item.latitude ?? "",
+      longitude: item.longitude ?? "",
       website: item.website || "",
       cuisineType: item.cuisineType || "",
       averageCost: item.averageCost || "",
@@ -968,6 +1125,37 @@ function DashboardPage({ view = "dashboard" }) {
     await loadAll();
   };
 
+  const sendTestEmailNow = async (event) => {
+    event.preventDefault();
+    setTestEmailResult(null);
+    try {
+      setTestEmailBusy(true);
+      const { data } = await api.post("/admin/dashboard/channels/test-email", { to: testEmail });
+      setTestEmailResult({ ok: true, text: data.message + (data.replyTo ? ` Replies go to ${data.replyTo}.` : "") });
+      await loadAll();
+    } catch (err) {
+      setTestEmailResult({ ok: false, text: getApiErrorMessage(err, "Could not send the test email.") });
+    } finally {
+      setTestEmailBusy(false);
+    }
+  };
+
+  const markBookingPaid = async (item) => {
+    await runAction(() => api.patch(`/admin/dashboard/bookings/${item._id}/payment`, { action: "received", reference: item.paymentReference }), {
+      success: `Payment for ${item.bookingId} marked as received.`,
+      failure: "Could not mark this payment as received."
+    });
+    await loadAll();
+  };
+
+  const markTablePaid = async (item) => {
+    await runAction(() => api.patch(`/admin/dashboard/table-bookings/${item._id}/payment`, { reference: item.paymentReference }), {
+      success: `Payment for ${item.bookingId} marked as received.`,
+      failure: "Could not mark this payment as received."
+    });
+    await loadAll();
+  };
+
   /**
    * Issues a fresh driver password. When no delivery channel is configured the
    * API hands the password back so the admin can pass it on manually.
@@ -988,8 +1176,60 @@ function DashboardPage({ view = "dashboard" }) {
     });
   };
 
-  const updateDriver = async (id, status) => {
-    await runAction(() => api.patch(`/admin/dashboard/drivers/${id}`, { status }), {
+  /** The admin types a new password for the driver (for example one agreed over the phone). */
+  const saveDriverPassword = async () => {
+    const value = passwordEditor?.value || "";
+    if (value.length < 8) {
+      setFeedback({ type: "error", message: "The new password must be at least 8 characters." });
+      return;
+    }
+    const result = await runAction(() => api.put(`/admin/dashboard/drivers/${passwordEditor.id}/password`, { password: value }), {
+      failure: "Could not change this driver's password."
+    });
+    if (!result) return;
+    setFeedback({ type: "success", message: result.data?.message || "Password changed." });
+    setPasswordEditor(null);
+  };
+
+  /** Opens a driver's private document. It is fetched with the admin token, so the link cannot be shared. */
+  const openDriverDocument = async (path) => {
+    try {
+      const id = String(path).split("/").pop();
+      const { data } = await api.get(`/admin/private-media/${id}`, { responseType: "blob" });
+      window.open(URL.createObjectURL(data), "_blank", "noopener");
+    } catch (err) {
+      setFeedback({ type: "error", message: getApiErrorMessage(err, "Could not open this document.") });
+    }
+  };
+
+  const confirmReject = async () => {
+    if (!rejecting) return;
+    if (!rejecting.reason.trim()) {
+      setFeedback({ type: "error", message: "Write a short reason first so they know what to fix." });
+      return;
+    }
+    if (rejecting.kind === "driver") {
+      await updateDriver(rejecting.id, "rejected", rejecting.reason);
+    } else {
+      await runAction(() => api.patch(`/admin/applications/${rejecting.id}/reject`, { reason: rejecting.reason }), {
+        success: "Application rejected and the applicant was emailed.",
+        failure: "Could not reject this application."
+      });
+      await loadAll();
+    }
+    setRejecting(null);
+  };
+
+  const approveApplication = async (item) => {
+    await runAction(() => api.patch(`/admin/applications/${item._id}/approve`, {}), {
+      success: `${item.businessName} is now listed on the website and the owner was emailed.`,
+      failure: "Could not approve this application."
+    });
+    await loadAll();
+  };
+
+  const updateDriver = async (id, status, reason = "") => {
+    await runAction(() => api.patch(`/admin/dashboard/drivers/${id}`, { status, reason }), {
       success: `Driver marked as ${String(status).replace(/_/g, " ")}.`,
       failure: "Could not update this driver."
     });
@@ -1142,6 +1382,17 @@ function DashboardPage({ view = "dashboard" }) {
                   type="number"
                   value={pricing.taxesPercent ?? 5}
                   onChange={(e) => setPricing((current) => ({ ...current, taxesPercent: Number(e.target.value) }))}
+                />
+              </label>
+              <label>
+                Platform commission % (taken from each ride)
+                <input
+                  type="number"
+                  min="0"
+                  max="50"
+                  step="0.1"
+                  value={pricing.commissionPercent ?? 3}
+                  onChange={(e) => setPricing((current) => ({ ...current, commissionPercent: e.target.value === "" ? "" : Number(e.target.value) }))}
                 />
               </label>
               <label>
@@ -1401,6 +1652,12 @@ function DashboardPage({ view = "dashboard" }) {
                   <ListingField label="Maps Location" wide>
                     <input placeholder="Google Maps search text or URL" value={listingForm.mapsLocation} onChange={(e) => setListingForm({ ...listingForm, mapsLocation: e.target.value })} />
                   </ListingField>
+                  <ListingField label="Latitude (for driver matching)">
+                    <input inputMode="decimal" placeholder="e.g. 22.2456" value={listingForm.latitude} onChange={(e) => setListingForm({ ...listingForm, latitude: e.target.value })} />
+                  </ListingField>
+                  <ListingField label="Longitude (for driver matching)">
+                    <input inputMode="decimal" placeholder="e.g. 76.1507" value={listingForm.longitude} onChange={(e) => setListingForm({ ...listingForm, longitude: e.target.value })} />
+                  </ListingField>
                   <ListingField label="Website" wide>
                     <input placeholder="https://example.com" value={listingForm.website} onChange={(e) => setListingForm({ ...listingForm, website: e.target.value })} />
                   </ListingField>
@@ -1545,13 +1802,24 @@ function DashboardPage({ view = "dashboard" }) {
                     {item.bookingId} | {item.pickup} -&gt; {item.destination}
                 </strong>
                 <p>
-                  {item.vehicleType} | Rs {item.totalAmount} | {item.status} | {item.paymentStatus}
+                  {item.vehicleType} | Rs {item.totalAmount} | {String(item.status).replace(/_/g, " ")} | payment {item.paymentChoice === "qr" ? "by QR" : item.paymentChoice} ({item.paymentStatus})
                 </p>
+                {item.paymentReference ? (
+                  <p>
+                    UTR / reference: <strong>{item.paymentReference}</strong>
+                    {item.paymentStatus !== "paid" ? " - verify in your UPI app, then press Payment received" : ""}
+                  </p>
+                ) : null}
                 <span>
-                  {item.user?.name || "Unknown user"} - {item.user?.email || "No email"} - ETA {item.estimatedTimeMinutes} min
+                  {item.user?.name || "Unknown user"} - {item.user?.email || "No email"} - Driver {item.driverName || "not assigned"} - ETA {item.estimatedTimeMinutes} min
                 </span>
               </div>
               <div className="table-actions">
+                {item.paymentStatus !== "paid" && item.status !== "cancelled" ? (
+                  <button className="mini-button" onClick={() => markBookingPaid(item)} type="button">
+                    Payment received
+                  </button>
+                ) : null}
                 <button className="mini-button" onClick={() => updateBooking(item._id, "accepted")} type="button">
                   Accept
                 </button>
@@ -1602,8 +1870,13 @@ function DashboardPage({ view = "dashboard" }) {
                 <p>
                   {item.guests} guest(s) on {item.bookingDate} at {item.bookingTime}
                   {item.totalAmount ? ` | Est. Rs ${item.totalAmount}` : ""} |{" "}
-                  {item.paymentChoice === "online" ? "Online" : "Pay at restaurant"}
+                  {item.paymentChoice === "qr" ? "QR / UPI" : item.paymentChoice === "online" ? "Online" : "Pay at restaurant"} ({item.paymentStatus})
                 </p>
+                {item.paymentReference ? (
+                  <p>
+                    UTR / reference: <strong>{item.paymentReference}</strong>
+                  </p>
+                ) : null}
                 <span>
                   {item.guestName} - {item.guestPhone}
                   {item.notes ? ` - ${item.notes}` : ""}
@@ -1611,6 +1884,11 @@ function DashboardPage({ view = "dashboard" }) {
               </div>
               <div className="table-actions">
                 <span className="status-pill">{item.status}</span>
+                {item.paymentStatus !== "paid" && item.status !== "cancelled" && item.totalAmount ? (
+                  <button className="mini-button" onClick={() => markTablePaid(item)} type="button">
+                    Payment received
+                  </button>
+                ) : null}
                 <button className="mini-button" onClick={() => updateTableBooking(item._id, "confirmed")} type="button">
                   Confirm
                 </button>
@@ -1673,6 +1951,26 @@ function DashboardPage({ view = "dashboard" }) {
             );
           })}
         </div>
+
+        <form className="test-email-box" onSubmit={sendTestEmailNow}>
+          <label className="settings-field">
+            <span>Send a test email</span>
+            <input
+              className="settings-input"
+              type="email"
+              required
+              value={testEmail}
+              onChange={(e) => setTestEmail(e.target.value)}
+              placeholder="you@gmail.com"
+            />
+          </label>
+          <button className="action-button" type="submit" disabled={testEmailBusy}>
+            {testEmailBusy ? "Sending..." : "Send test email"}
+          </button>
+          {testEmailResult ? (
+            <p className={testEmailResult.ok ? "status-line" : "error-text"}>{testEmailResult.text}</p>
+          ) : null}
+        </form>
 
         <div className="table-list">
           {(messageLog.messages || []).map((item) => (
@@ -1739,7 +2037,13 @@ function DashboardPage({ view = "dashboard" }) {
                   </p>
                   <span>
                     Status: {item.status} | Rating: {item.rating} | Rides: {item.totalRides} | Login password:{" "}
-                    {item.passwordUpdatedAt ? "set" : "not set"}
+                    {item.passwordUpdatedAt ? "set" : "not set"} |{" "}
+                    {item.isOnline && item.location?.updatedAt && Date.now() - new Date(item.location.updatedAt).getTime() < 10 * 60 * 1000 ? (
+                      <strong>Online now</strong>
+                    ) : (
+                      "Offline"
+                    )}
+                    {item.location?.updatedAt ? ` (position ${Math.max(0, Math.round((Date.now() - new Date(item.location.updatedAt).getTime()) / 60000))} min ago)` : ""}
                   </span>
                 </div>
                 <div className="table-actions">
@@ -1755,14 +2059,148 @@ function DashboardPage({ view = "dashboard" }) {
                   <button className="mini-button" type="button" onClick={() => sendDriverPassword(item._id, item.name)}>
                     Send password
                   </button>
-                  <button className="mini-button danger" type="button" onClick={() => updateDriver(item._id, "rejected")}>
+                  <button className="mini-button" type="button" onClick={() => setPasswordEditor({ id: item._id, name: item.name, value: "" })}>
+                    Set new password
+                  </button>
+                  <button className="mini-button danger" type="button" onClick={() => setRejecting({ kind: "driver", id: item._id, reason: "" })}>
                     Reject
                   </button>
                 </div>
+                {Object.entries(item.documents || {}).some(([, value]) => String(value).startsWith("/api/private-media/")) ? (
+                  <div className="doc-row">
+                    <span>Documents:</span>
+                    {Object.entries(item.documents || {})
+                      .filter(([, value]) => String(value).startsWith("/api/private-media/"))
+                      .map(([key, value]) => (
+                        <button key={key} className="mini-button" type="button" onClick={() => openDriverDocument(value)}>
+                          {{ driverPhoto: "Photo", licenseCopy: "Licence", rcBook: "RC book", aadharCard: "Aadhar", vehiclePhoto: "Vehicle", insuranceCopy: "Insurance" }[key] || key}
+                        </button>
+                      ))}
+                  </div>
+                ) : (
+                  <div className="doc-row">
+                    <span>No documents uploaded.</span>
+                  </div>
+                )}
+                {item.status === "rejected" && item.rejectionReason ? (
+                  <div className="doc-row">
+                    <span>Rejected: {item.rejectionReason}</span>
+                  </div>
+                ) : null}
+                {passwordEditor?.id === item._id ? (
+                  <div className="reject-row">
+                    <input
+                      autoFocus
+                      type="text"
+                      autoComplete="off"
+                      placeholder={`New password for ${item.name} (at least 8 characters)`}
+                      value={passwordEditor.value}
+                      onChange={(e) => setPasswordEditor({ ...passwordEditor, value: e.target.value })}
+                    />
+                    <button className="mini-button" type="button" onClick={saveDriverPassword}>
+                      Save password
+                    </button>
+                    <button className="mini-button" type="button" onClick={() => setPasswordEditor(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                ) : null}
+                {rejecting?.kind === "driver" && rejecting.id === item._id ? (
+                  <div className="reject-row">
+                    <input
+                      autoFocus
+                      placeholder="Reason shown to the driver (e.g. licence photo is blurry)"
+                      value={rejecting.reason}
+                      onChange={(e) => setRejecting({ ...rejecting, reason: e.target.value })}
+                    />
+                    <button className="mini-button danger" type="button" onClick={confirmReject}>
+                      Confirm reject
+                    </button>
+                    <button className="mini-button" type="button" onClick={() => setRejecting(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                ) : null}
               </article>
             ))
           ) : (
             <div className="empty-box">No driver accounts yet.</div>
+          )}
+        </div>
+      </section>
+      ) : null}
+
+      {show("applications") ? (
+      <section className="section-block" id="applications">
+        <div className="section-head">
+          <div>
+            <span className="eyebrow">Onboarding</span>
+            <h3>Business applications</h3>
+            <p>Hotels, dharamshalas and restaurants asking to be listed. Approving creates the listing and emails the owner.</p>
+          </div>
+          <div className="section-head-actions">
+            <span className="listing-count">{applications.filter((a) => a.status === "pending").length} pending</span>
+          </div>
+        </div>
+        <div className="table-list">
+          {applications.length ? (
+            applications.map((item) => (
+              <article className="list-row" key={item._id}>
+                <div>
+                  <strong>
+                    {item.businessName} ({item.businessType})
+                  </strong>
+                  <p>
+                    {item.ownerName} | {item.phone} | {item.email}
+                  </p>
+                  <p>
+                    {item.address}
+                    {item.area ? ` - ${item.area}` : ""}
+                    {item.startingPrice ? ` | from Rs ${item.startingPrice}` : ""}
+                  </p>
+                  {item.description ? <span>{item.description}</span> : null}
+                  {item.mapsLink ? (
+                    <p>
+                      <a href={item.mapsLink} target="_blank" rel="noreferrer">
+                        Open map link
+                      </a>
+                    </p>
+                  ) : null}
+                  {item.status === "rejected" && item.reviewNote ? <p>Rejected: {item.reviewNote}</p> : null}
+                </div>
+                <div className="table-actions">
+                  <span className="status-pill">{item.status}</span>
+                  {item.status === "pending" ? (
+                    <>
+                      <button className="mini-button" type="button" onClick={() => approveApplication(item)}>
+                        Approve and list
+                      </button>
+                      <button className="mini-button danger" type="button" onClick={() => setRejecting({ kind: "application", id: item._id, reason: "" })}>
+                        Reject
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+                {rejecting?.kind === "application" && rejecting.id === item._id ? (
+                  <div className="reject-row">
+                    <input
+                      autoFocus
+                      placeholder="Reason shown to the applicant"
+                      value={rejecting.reason}
+                      onChange={(e) => setRejecting({ ...rejecting, reason: e.target.value })}
+                    />
+                    <button className="mini-button danger" type="button" onClick={confirmReject}>
+                      Confirm reject
+                    </button>
+                    <button className="mini-button" type="button" onClick={() => setRejecting(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+            ))
+          ) : (
+            <div className="empty-box">No applications yet.</div>
           )}
         </div>
       </section>
@@ -2132,6 +2570,7 @@ function AdminWebsite() {
       <Route path="/payments" element={<DashboardPage view="payments" />} />
       <Route path="/messages" element={<DashboardPage view="messages" />} />
       <Route path="/tickets" element={<DashboardPage view="tickets" />} />
+        <Route path="/applications" element={<DashboardPage view="applications" />} />
       <Route path="/listings" element={<DashboardPage view="listings" />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="*" element={<Navigate to="/login" replace />} />

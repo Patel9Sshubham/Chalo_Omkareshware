@@ -36,10 +36,16 @@ export async function getPricingProfile() {
   };
 }
 
-export async function estimateRoute(pickup, destination, vehicleType = "cab") {
+/**
+ * Fare for a trip. When the real road distance is known (from the map) it is used;
+ * otherwise the older name-based estimate is the fallback.
+ */
+export async function estimateRoute(pickup, destination, vehicleType = "cab", realRoute = null) {
   const pricing = await getPricingProfile();
   const lookupKey = `${pickup}|${destination}`;
-  const route = routeMatrix[lookupKey] || {
+  const route = realRoute
+    ? { distanceKm: realRoute.distanceKm, timeMinutes: realRoute.timeMinutes }
+    : routeMatrix[lookupKey] || {
     distanceKm: Math.max(3, Math.round((pickup.length + destination.length) / 4)),
     timeMinutes: Math.max(10, Math.round((pickup.length + destination.length) / 2))
   };
