@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import mongoose from "mongoose";
 
 function buildMongoUriFromParts() {
@@ -40,11 +41,27 @@ export function resolveMongoUri() {
   return "mongodb://127.0.0.1:27017/chalo_omkareshwar";
 }
 
+/**
+ * Some networks answer the SRV lookup that `mongodb+srv://` needs with a bad reply
+ * (Node reports EBADRESP/ETIMEOUT for `querySrv`) even though normal browsing works.
+ * When that happens, retry once using public DNS servers.
+ */
+function isSrvDnsError(error) {
+  return /querySrv|ENOTFOUND|EBADRESP|ETIMEOUT|ECONNREFUSED/i.test(`${error?.syscall || ""} ${error?.code || ""} ${error?.message || ""}`) && /srv/i.test(`${error?.syscall || ""} ${error?.message || ""}`);
+}
+
 export async function connectDB(uri) {
   mongoose.set("strictQuery", true);
 
   try {
-    await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000 });
+    try {
+      await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000 });
+    } catch (firstError) {
+      if (!isSrvDnsError(firstError)) throw firstError;
+      console.warn("MongoDB SRV lookup failed on the default DNS; retrying with public DNS servers.");
+      dns.setServers(["1.1.1.1", "8.8.8.8"]);
+      await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000 });
+    }
     return mongoose.connection;
   } catch (error) {
     const message = String(error?.message || "");

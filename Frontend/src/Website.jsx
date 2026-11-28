@@ -3276,6 +3276,7 @@ function DriverApplyPage() {
 
   const [uploading, setUploading] = useState({});
   const [uploadNames, setUploadNames] = useState({});
+  const [formVersion, setFormVersion] = useState(0);
 
   const uploadDocument = async (key, file) => {
     if (!file) return;
@@ -3315,6 +3316,8 @@ function DriverApplyPage() {
         `Application submitted (status: ${data.driver.status}). ` +
           `Once the admin approves you, sign in at the driver login with your mobile number and this password.`
       );
+      setUploadNames({});
+      setFormVersion((current) => current + 1);
       setForm({
         name: "",
         mobile: "",
@@ -3351,7 +3354,7 @@ function DriverApplyPage() {
             title="Driver registration form"
             subtitle="Apply for bike, auto, cab or traveller onboarding."
           />
-          <form className="driver-form" onSubmit={submitDriver}>
+          <form className="driver-form" key={formVersion} onSubmit={submitDriver}>
             <div className="form-section-title">Personal details</div>
             <label className="field">
               <span>Full name</span>
