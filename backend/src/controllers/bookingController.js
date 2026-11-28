@@ -13,6 +13,7 @@ import {
 } from "../utils/messaging.js";
 import { notifyAll } from "../utils/notify.js";
 import { dispatchNewBooking } from "../utils/dispatch.js";
+import { reportServerError } from "../utils/monitor.js";
 import { getActiveQr, resolvePaymentPlan } from "../utils/paymentMode.js";
 
 function buildTimeStampParts(date = new Date()) {
@@ -138,83 +139,92 @@ export async function createBooking(req, res) {
     provider: plan.choice === "cash" ? "cash" : plan.choice === "qr" ? "qr" : "razorpay"
   });
 
-  // Find the nearest available driver (nearest first, within the dispatch radius).
-  const offer = await dispatchNewBooking(booking._id);
-  const offered = offer?.driver || null;
-  booking = await Booking.findById(booking._id);
+  // The rider gets an instant answer. Finding the nearest driver (map lookup) and sending the emails
+  // continue in the background, so a slow map or mail service never makes booking feel stuck.
+  const bookingForResponse = booking;
+  const background = (async () => {
+    // Find the nearest available driver (nearest first, within the dispatch radius).
+    const offer = await dispatchNewBooking(booking._id);
+    const offered = offer?.driver || null;
+    booking = await Booking.findById(booking._id);
 
-  const tracking = buildBookingTracking(booking);
-  const fareLine = `Fare: Rs ${booking.totalAmount} (${paymentLabel(booking)})`;
-  const routeLine = `${booking.pickup} -> ${booking.destination}`;
+    const tracking = buildBookingTracking(booking);
+    const fareLine = `Fare: Rs ${booking.totalAmount} (${paymentLabel(booking)})`;
+    const routeLine = `${booking.pickup} -> ${booking.destination}`;
 
-  await Notification.create({
-    audience: "admin",
-    type: "new_booking",
-    title: "New Booking",
-    message: `New booking ${booking.bookingId} for ${routeLine}.`,
-    booking: booking._id,
-    user: req.user._id
-  });
-
-  await Notification.create({
-    audience: "user",
-    type: "booking_created",
-    title: "Booking Confirmed",
-    message: `Your booking ${booking.bookingId} for ${routeLine} is confirmed.`,
-    booking: booking._id,
-    user: req.user._id
-  });
-
-  const messages = [
-    {
+    await Notification.create({
       audience: "admin",
-      event: "booking_created",
-      bookingId: booking.bookingId,
-      phone: getAdminWhatsAppNumber(),
-      email: getAdminEmail(),
-      subject: `New ride booked - ${booking.bookingId}`,
-      smsBody: `New ride ${booking.bookingId}: ${routeLine}. Rs ${booking.totalAmount} (${paymentLabel(booking)}). Customer ${booking.customerPhone || "-"}.`,
-      body:
-        `NEW RIDE BOOKED\n` +
-        `Booking ID: ${booking.bookingId}\n` +
-        `Route: ${routeLine}\n` +
-        `Vehicle: ${booking.vehicleType}\n` +
-        `Distance: ${booking.distanceKm} km | ETA ${booking.estimatedTimeMinutes} min\n` +
-        `${fareLine}\n` +
-        `Customer: ${booking.customerName || "Guest"} (${booking.customerPhone || req.user.email})\n` +
-        `Dispatch: ${offered ? `offered to ${offered.name} (${offer.distanceKm != null ? `${offer.distanceKm.toFixed(1)} km from pickup` : "distance unknown"})` : "no online driver nearby yet - retrying automatically"}\n` +
-        `Route map: ${tracking.routeLink}`
-    },
-    {
+      type: "new_booking",
+      title: "New Booking",
+      message: `New booking ${booking.bookingId} for ${routeLine}.`,
+      booking: booking._id,
+      user: req.user._id
+    });
+
+    await Notification.create({
       audience: "user",
-      event: "booking_created",
-      bookingId: booking.bookingId,
-      phone: booking.customerPhone,
-      email: req.user.email,
-      subject: `Your ride is booked - ${booking.bookingId}`,
-      cta: buildTrackingCta(),
-      smsBody: `Ride ${booking.bookingId} booked: ${routeLine}. Rs ${booking.totalAmount} (${paymentLabel(booking)}). We are finding a driver near you.`,
-      body:
-        `Your Chalo Omkareshwar ride is booked. We will email you again when the driver accepts.\n` +
-        `Booking ID: ${booking.bookingId}\n` +
-        `Pickup: ${booking.pickup}\n` +
-        `Drop: ${booking.destination}\n` +
-        `Vehicle: ${booking.vehicleType}\n` +
-        `Distance: ${booking.distanceKm} km | ETA ${booking.estimatedTimeMinutes} min\n` +
-        `Fare: Rs ${booking.totalAmount}\n` +
-        `Payment: ${paymentLabel(booking)}\n` +
-        `${plan.note}\n` +
-        `We are finding the nearest driver and will email you their name, number and location as soon as one accepts.\n` +
-        `Route map: ${tracking.routeLink}\n` +
-        `Reply to this email if you need to change anything.`
-    }
-  ];
+      type: "booking_created",
+      title: "Booking Confirmed",
+      message: `Your booking ${booking.bookingId} for ${routeLine} is confirmed.`,
+      booking: booking._id,
+      user: req.user._id
+    });
+
+    const messages = [
+      {
+        audience: "admin",
+        event: "booking_created",
+        bookingId: booking.bookingId,
+        phone: getAdminWhatsAppNumber(),
+        email: getAdminEmail(),
+        subject: `New ride booked - ${booking.bookingId}`,
+        smsBody: `New ride ${booking.bookingId}: ${routeLine}. Rs ${booking.totalAmount} (${paymentLabel(booking)}). Customer ${booking.customerPhone || "-"}.`,
+        body:
+          `NEW RIDE BOOKED\n` +
+          `Booking ID: ${booking.bookingId}\n` +
+          `Route: ${routeLine}\n` +
+          `Vehicle: ${booking.vehicleType}\n` +
+          `Distance: ${booking.distanceKm} km | ETA ${booking.estimatedTimeMinutes} min\n` +
+          `${fareLine}\n` +
+          `Customer: ${booking.customerName || "Guest"} (${booking.customerPhone || req.user.email})\n` +
+          `Dispatch: ${offered ? `offered to ${offered.name} (${offer.distanceKm != null ? `${offer.distanceKm.toFixed(1)} km from pickup` : "distance unknown"})` : "no online driver nearby yet - retrying automatically"}\n` +
+          `Route map: ${tracking.routeLink}`
+      },
+      {
+        audience: "user",
+        event: "booking_created",
+        bookingId: booking.bookingId,
+        phone: booking.customerPhone,
+        email: req.user.email,
+        subject: `Your ride is booked - ${booking.bookingId}`,
+        cta: buildTrackingCta(),
+        smsBody: `Ride ${booking.bookingId} booked: ${routeLine}. Rs ${booking.totalAmount} (${paymentLabel(booking)}). We are finding a driver near you.`,
+        body:
+          `Your Chalo Omkareshwar ride is booked. We will email you again when the driver accepts.\n` +
+          `Booking ID: ${booking.bookingId}\n` +
+          `Pickup: ${booking.pickup}\n` +
+          `Drop: ${booking.destination}\n` +
+          `Vehicle: ${booking.vehicleType}\n` +
+          `Distance: ${booking.distanceKm} km | ETA ${booking.estimatedTimeMinutes} min\n` +
+          `Fare: Rs ${booking.totalAmount}\n` +
+          `Payment: ${paymentLabel(booking)}\n` +
+          `${plan.note}\n` +
+          `We are finding the nearest driver and will email you their name, number and location as soon as one accepts.\n` +
+          `Route map: ${tracking.routeLink}\n` +
+          `Reply to this email if you need to change anything.`
+      }
+    ];
 
 
-  await notifyAll(messages);
+    await notifyAll(messages);
+  })();
+  background.catch((error) => {
+    console.error("Ride dispatch/notification failed:", error);
+    reportServerError(error, null, "backend");
+  });
 
   res.status(201).json({
-    booking: hidePendingDriver(booking),
+    booking: hidePendingDriver(bookingForResponse),
     payment: {
       choice: plan.choice,
       requiresCheckout: plan.requiresCheckout,

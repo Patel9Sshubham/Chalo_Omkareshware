@@ -2843,10 +2843,10 @@ function ListingDetailPage({ typeLabel }) {
             <article className="detail-card">
               <h3>Facilities</h3>
               <ul className="detail-list">
-                {(listing.facilities || listing.amenities || []).map((item) => (
+                {[...new Set([...(listing.facilities || []), ...(listing.amenities || [])])].map((item) => (
                   <li key={item}>{item}</li>
                 ))}
-                {!((listing.facilities || listing.amenities || []).length) ? <li>No facilities listed yet.</li> : null}
+                {![...(listing.facilities || []), ...(listing.amenities || [])].length ? <li>No facilities listed yet.</li> : null}
               </ul>
             </article>
             <article className="detail-card">
