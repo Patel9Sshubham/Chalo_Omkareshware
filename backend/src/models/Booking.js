@@ -28,6 +28,30 @@ const bookingSchema = new mongoose.Schema(
       accuracy: { type: Number, default: null },
       updatedAt: { type: Date, default: null }
     },
+    // True only while the rider has agreed to share their position with the driver.
+    shareLocation: { type: Boolean, default: false },
+    // Latest position reported by the driver's browser once the ride is accepted.
+    driverLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      accuracy: { type: Number, default: null },
+      updatedAt: { type: Date, default: null }
+    },
+    // Drivers who turned this ride down, so it is never offered to them again.
+    rejectedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "Driver" }],
+    // Where the pickup actually is, used to find the nearest driver (rider GPS, a listing, or a map lookup).
+    pickupCoords: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      source: { type: String, default: "" }
+    },
+    // Dispatch bookkeeping: when the current driver was asked and how far they were.
+    dispatch: {
+      offeredAt: { type: Date, default: null },
+      offeredDistanceKm: { type: Number, default: null },
+      attempts: { type: Number, default: 0 },
+      noDriverNotifiedAt: { type: Date, default: null }
+    },
     customerName: { type: String, default: "" },
     customerPhone: { type: String, default: "" },
     baseFare: { type: Number, default: 0 },
@@ -35,8 +59,12 @@ const bookingSchema = new mongoose.Schema(
     convenienceFee: { type: Number, default: 0 },
     taxes: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
-    paymentMethod: { type: String, enum: ["razorpay", "upi", "gpay", "phonepe", "paytm", "card", "netbanking", "cash"], default: "cash" },
-    paymentChoice: { type: String, enum: ["cash", "online"], default: "cash" },
+    paymentMethod: { type: String, enum: ["razorpay", "upi", "gpay", "phonepe", "paytm", "card", "netbanking", "cash", "qr"], default: "cash" },
+    paymentChoice: { type: String, enum: ["cash", "qr", "online"], default: "cash" },
+    // Transaction / UTR number the rider typed after paying through the QR code.
+    paymentReference: { type: String, default: "" },
+    paymentReportedAt: { type: Date, default: null },
+    paidAt: { type: Date, default: null },
     paymentStatus: { type: String, enum: ["pending", "paid", "failed", "refunded", "partially_refunded"], default: "pending" },
     status: {
       type: String,

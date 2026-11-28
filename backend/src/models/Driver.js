@@ -28,7 +28,17 @@ const driverSchema = new mongoose.Schema(
       enum: ["pending", "under_review", "approved", "rejected", "active"],
       default: "pending"
     },
+    // Why an application was rejected, so the driver can fix it and re-apply.
+    rejectionReason: { type: String, default: "" },
     rating: { type: Number, default: 0 },
+    // Presence: a driver receives ride requests only while online with a fresh position.
+    isOnline: { type: Boolean, default: false },
+    location: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      accuracy: { type: Number, default: null },
+      updatedAt: { type: Date, default: null }
+    },
     totalRides: { type: Number, default: 0 },
     earnings: { type: Number, default: 0 },
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }

@@ -53,3 +53,46 @@ export function getAdminWhatsAppNumber() {
 export function getAdminEmail() {
   return String(process.env.ADMIN_ALERT_EMAIL || process.env.ADMIN_EMAIL || "").trim();
 }
+
+/** Public address of the user website, used for "track your ride" buttons in emails. */
+export function getAppUrl() {
+  const raw = process.env.PUBLIC_APP_URL || process.env.FRONTEND_URL || "http://localhost:3000";
+  return String(raw).trim().replace(/\/+$/, "");
+}
+
+function minutesAgoLabel(date) {
+  if (!date) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(date).getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+}
+
+/**
+ * The driver details a rider needs when their driver is on the way: name,
+ * mobile, vehicle and where the driver is right now. Returned as "Label: value"
+ * lines so every channel (and the HTML email) can show them neatly.
+ */
+export function describeDriverForRider(booking, driver = null) {
+  const name = driver?.name || booking.driver?.name || booking.driverName || "";
+  const mobile = driver?.mobile || booking.driver?.mobile || booking.driverContact || "";
+  const vehicleType = driver?.vehicleType || booking.driver?.vehicleType || booking.vehicleType || "";
+  const vehicleNumber = driver?.vehicleNumber || booking.driver?.vehicleNumber || booking.driverVehicleNumber || "";
+  const locationLink = buildCoordinatesLink(booking.driverLocation?.lat, booking.driverLocation?.lng);
+
+  const lines = [];
+  if (name) lines.push(`Driver: ${name}`);
+  if (mobile) lines.push(`Driver mobile: ${mobile}`);
+  if (vehicleNumber) lines.push(`Vehicle: ${[vehicleType, vehicleNumber].filter(Boolean).join(" - ")}`);
+  if (locationLink) {
+    const ago = minutesAgoLabel(booking.driverLocation?.updatedAt);
+    lines.push(`Driver location: ${locationLink}${ago ? ` (updated ${ago})` : ""}`);
+  } else {
+    lines.push("Driver location: shown live on your tracking page once the driver shares it");
+  }
+  return lines.join("\n");
+}
+
+export function buildTrackingCta() {
+  return { label: "Track your ride live", url: `${getAppUrl()}/my-bookings` };
+}

@@ -4,6 +4,7 @@ import api from "./api/client";
 import driverApi from "./api/driverClient";
 import { useAuth } from "./context/AuthContext";
 import { useDriverAuth } from "./context/DriverAuthContext";
+import { BusinessApplyPage, ContactPage, LegalDocument, SiteFooter } from "./LegalPages";
 
 /**
  * Images uploaded from the admin site are stored in the shared database and
@@ -403,6 +404,14 @@ function WebsiteShell({ children }) {
     "/notifications": "Notifications",
     "/driver-apply": "Driver Apply",
     "/driver/login": "Driver Login",
+    "/driver/dashboard": "Driver Dashboard",
+    "/privacy": "Privacy Policy",
+    "/terms": "Terms & Conditions",
+    "/refund-policy": "Refund & Cancellation",
+    "/contact": "Contact us",
+    "/list-your-business": "List your business",
+    "/login": "Login",
+    "/register": "Register",
     "/hotels": "Hotels",
     "/dharamshalas": "Dharamshalas",
     "/temples": "Temples",
@@ -411,7 +420,22 @@ function WebsiteShell({ children }) {
     "/travel-guide": "Travel Guide",
     "/blog": "Blog"
   };
-  const pageTitle = pageTitleMap[location.pathname] || "Chalo Omkareshwar";
+  // Detail pages (a hotel, a temple, a blog post) set document.title through useSeo,
+  // so the page bar follows it and shows the real name instead of a generic label.
+  const [docTitle, setDocTitle] = useState(() => (typeof document !== "undefined" ? document.title : ""));
+  useEffect(() => {
+    const titleEl = document.querySelector("title");
+    if (!titleEl) return undefined;
+    const update = () => setDocTitle(document.title);
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(titleEl, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+  const dynamicTitle = String(docTitle || "").split(" | ")[0].trim();
+  const pageTitle =
+    pageTitleMap[location.pathname] ||
+    (dynamicTitle && dynamicTitle !== "Chalo Omkareshwar" ? dynamicTitle : "Chalo Omkareshwar");
 
   useEffect(() => {
     const onClickOutside = (event) => {
@@ -550,7 +574,32 @@ function WebsiteShell({ children }) {
         </div>
       )}
       {children}
+      <SiteFooter />
     </div>
+  );
+}
+
+function LegalRoute({ page }) {
+  return (
+    <WebsiteShell>
+      <LegalDocument page={page} />
+    </WebsiteShell>
+  );
+}
+
+function BusinessRoute() {
+  return (
+    <WebsiteShell>
+      <BusinessApplyPage />
+    </WebsiteShell>
+  );
+}
+
+function ContactRoute() {
+  return (
+    <WebsiteShell>
+      <ContactPage />
+    </WebsiteShell>
   );
 }
 
@@ -632,16 +681,16 @@ function Hero({ featured }) {
         </div>
         <div className="hero-stats">
           <div>
-            <strong>24/7</strong>
-            <span>Travel support</span>
+            <strong>Live</strong>
+            <span>Driver tracking</span>
           </div>
           <div>
-            <strong>4</strong>
-            <span>User types</span>
+            <strong>Cash / QR</strong>
+            <span>Pay your way</span>
           </div>
           <div>
-            <strong>6+</strong>
-            <span>Service categories</span>
+            <strong>Email</strong>
+            <span>Booking updates</span>
           </div>
         </div>
       </div>
@@ -697,21 +746,22 @@ function Hero({ featured }) {
 const FALLBACK_PAYMENT_OPTIONS = [
   {
     value: "cash",
-    label: "Pay cash to the driver",
-    description: "Hand the fare to the driver when your ride is completed.",
+    label: "Pay cash",
+    description: "Pay the driver in cash after the ride, or pay at the restaurant.",
     available: true
   },
   {
     value: "online",
     label: "Pay online",
-    description: "Pay securely with UPI, card or net banking.",
-    available: true
+    description: "UPI, cards and net banking through our payment gateway.",
+    available: false,
+    comingSoon: true
   }
 ];
 
 /**
- * The backend decides whether the online option can really take money right
- * now, so the form asks instead of assuming.
+ * The backend decides which payment options are open right now: cash, the
+ * admin's QR code (only once it has been uploaded) and the gateway (coming soon).
  */
 function usePaymentOptions() {
   const [config, setConfig] = useState(null);
@@ -733,7 +783,7 @@ function usePaymentOptions() {
 
   return {
     options: config?.options || FALLBACK_PAYMENT_OPTIONS,
-    onlineCheckoutLive: Boolean(config?.onlineCheckoutLive)
+    qr: config?.qr || null
   };
 }
 
@@ -803,29 +853,237 @@ function PaymentChoiceField({ value, onChange, options, name = "paymentMethod" }
   return (
     <fieldset className="payment-choice">
       <legend>Payment method</legend>
-      {options.map((option) => (
-        <label
-          key={option.value}
-          className={`payment-option ${value === option.value ? "selected" : ""}`}
-        >
-          <input
-            type="radio"
-            name={name}
-            value={option.value}
-            checked={value === option.value}
-            onChange={() => onChange(option.value)}
-          />
-          <span className="payment-option-body">
-            <span className="payment-option-label">
-              {option.label}
-              {option.testMode ? <em className="payment-option-flag">Test mode</em> : null}
+      {options.map((option) => {
+        const disabled = option.available === false;
+        return (
+          <label
+            key={option.value}
+            className={`payment-option ${value === option.value ? "selected" : ""} ${disabled ? "disabled" : ""}`.trim()}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              disabled={disabled}
+              onChange={() => onChange(option.value)}
+            />
+            <span className="payment-option-body">
+              <span className="payment-option-label">
+                {option.label}
+                {option.comingSoon ? <em className="payment-option-flag soon">Coming soon</em> : null}
+              </span>
+              <span className="payment-option-description">{option.description}</span>
             </span>
-            <span className="payment-option-description">{option.description}</span>
-          </span>
-        </label>
-      ))}
+          </label>
+        );
+      })}
     </fieldset>
   );
+}
+
+/**
+ * Shows the business QR code the admin uploaded. The customer scans it with any
+ * UPI app, then types the transaction (UTR) number so the team can match the payment.
+ */
+function QrPaymentPanel({ qr, amount, bookingId, kind = "ride", reference = "", paid = false, onReported }) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [tone, setTone] = useState("success");
+  const [copied, setCopied] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [submittedRef, setSubmittedRef] = useState("");
+
+  if (!qr) return null;
+  const shownReference = reference || submittedRef;
+
+  const upiLink = qr.upiId
+    ? `upi://pay?pa=${encodeURIComponent(qr.upiId)}&pn=${encodeURIComponent(qr.payeeName || "Chalo Omkareshwar")}` +
+      `&am=${Number(amount) || ""}&cu=INR&tn=${encodeURIComponent(bookingId)}`
+    : "";
+
+  const copyUpi = async () => {
+    try {
+      await navigator.clipboard.writeText(qr.upiId);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* clipboard is not available on insecure origins */
+    }
+  };
+
+  const submitReference = async () => {
+    try {
+      setBusy(true);
+      setMessage("");
+      const path =
+        kind === "table" ? `/table-bookings/${bookingId}/payment-reference` : `/bookings/${bookingId}/payment-reference`;
+      const { data } = await api.patch(path, { reference: value });
+      setTone("success");
+      setMessage(data.message || "Thanks! We will confirm your payment shortly.");
+      setSubmittedRef(value.trim());
+      setValue("");
+      onReported?.();
+    } catch (error) {
+      setTone("error");
+      setMessage(error.response?.data?.message || "Unable to save the reference.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="qr-panel">
+      <div className="qr-panel-head">
+        <strong>Pay Rs {amount}</strong>
+        <span>Scan with any UPI app (GPay, PhonePe, Paytm, BHIM)</span>
+      </div>
+      <div className="qr-panel-body">
+        {imageFailed ? (
+          <div className="qr-panel-image qr-panel-missing">QR code unavailable</div>
+        ) : (
+          <img
+            className="qr-panel-image"
+            src={resolveMediaSrc(qr.imageUrl)}
+            alt="Payment QR code"
+            onError={() => setImageFailed(true)}
+          />
+        )}
+        <div className="qr-panel-details">
+          {qr.payeeName ? (
+            <p>
+              <span>Pay to</span>
+              <strong>{qr.payeeName}</strong>
+            </p>
+          ) : null}
+          {qr.upiId ? (
+            <p>
+              <span>UPI ID</span>
+              <strong>
+                {qr.upiId}{" "}
+                <button className="link-button" type="button" onClick={copyUpi}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </strong>
+            </p>
+          ) : null}
+          {qr.instructions ? <p className="qr-panel-note">{qr.instructions}</p> : null}
+          {upiLink ? (
+            <a className="ghost-button qr-panel-upi" href={upiLink}>
+              Open UPI app
+            </a>
+          ) : null}
+        </div>
+      </div>
+
+      {paid ? (
+        <p className="status-line">Payment received. Thank you!</p>
+      ) : shownReference ? (
+        <p className="status-line">
+          Payment reference <strong>{shownReference}</strong> submitted. We will confirm it shortly.
+        </p>
+      ) : (
+        <div className="qr-panel-confirm">
+          <label className="field">
+            <span>After paying, enter the transaction / UTR number</span>
+            <input
+              placeholder="e.g. 4281 9376 5520"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+          <button className="primary-button" type="button" onClick={submitReference} disabled={busy || value.trim().length < 6}>
+            {busy ? "Saving..." : "I have paid"}
+          </button>
+        </div>
+      )}
+      {message ? <p className={`status-line ${tone === "error" ? "error" : ""}`}>{message}</p> : null}
+    </div>
+  );
+}
+
+/**
+ * While a driver has an accepted ride, keeps the rider's tracking map current by
+ * pushing the driver's phone position to the API every few seconds.
+ */
+function useDriverLocationReporter(bookingIds, active) {
+  const key = (bookingIds || []).join(",");
+
+  useEffect(() => {
+    if (!key || !active) return undefined;
+    if (typeof navigator === "undefined" || !navigator.geolocation) return undefined;
+
+    const ids = key.split(",");
+    let stopped = false;
+    let lastSentAt = 0;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const now = Date.now();
+        if (stopped || now - lastSentAt < 10000) return;
+        lastSentAt = now;
+
+        ids.forEach((id) => {
+          driverApi
+            .patch(`/drivers/auth/bookings/${id}/driver-location`, {
+              lat: position.coords.latitude,
+              lng: position.coords.longitude,
+              accuracy: position.coords.accuracy
+            })
+            .catch(() => {
+              /* a dropped update must not disturb the dashboard */
+            });
+        });
+      },
+      () => {
+        /* location permission was declined or the sensor is unavailable */
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+    );
+
+    return () => {
+      stopped = true;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [key, active]);
+}
+
+/**
+ * While a driver is online, keeps their position fresh on the server (every ~15 s).
+ * The nearest online driver gets each new ride request, so a stale position means no requests.
+ */
+function useDriverPresenceReporter(online, onError) {
+  useEffect(() => {
+    if (!online) return undefined;
+    if (typeof navigator === "undefined" || !navigator.geolocation) return undefined;
+
+    let stopped = false;
+    let lastSentAt = 0;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const now = Date.now();
+        if (stopped || now - lastSentAt < 15000) return;
+        lastSentAt = now;
+        driverApi
+          .patch("/drivers/auth/presence/location", {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracy: position.coords.accuracy
+          })
+          .catch(() => {});
+      },
+      () => onError?.("Location is unavailable, so you may stop receiving ride requests. Check your browser's location permission."),
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 }
+    );
+
+    return () => {
+      stopped = true;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [online]);
 }
 
 const ACTIVE_RIDE_STATUSES = ["pending", "driver_assigned", "driver_reached", "ride_started"];
@@ -846,7 +1104,8 @@ function BookingWidget() {
   const [loading, setLoading] = useState(false);
   const [estimate, setEstimate] = useState(null);
   const [shareLocation, setShareLocation] = useState(true);
-  const { options: paymentOptions, onlineCheckoutLive } = usePaymentOptions();
+  const { options: paymentOptions } = usePaymentOptions();
+  const [qrPanel, setQrPanel] = useState(null);
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -883,26 +1142,10 @@ function BookingWidget() {
       setStatus("");
 
       const pickupLocation = shareLocation ? await requestCurrentPosition() : null;
-      const { data } = await api.post("/bookings", { ...form, pickupLocation });
+      const { data } = await api.post("/bookings", { ...form, pickupLocation, shareLocation: Boolean(pickupLocation) });
       const booking = data.booking;
 
-      if (data.payment?.requiresCheckout) {
-        setStatusTone("success");
-        setStatus("Opening secure checkout...");
-        await openRazorpayCheckout({
-          bookingId: booking.bookingId,
-          onSuccess: () => {
-            setStatusTone("success");
-            setStatus(`Payment received. Booking ${booking.bookingId} is confirmed.`);
-            resetForm();
-          },
-          onFailure: (message) => {
-            setStatusTone("error");
-            setStatus(`${message} Your booking ${booking.bookingId} is saved and still payable.`);
-          }
-        });
-        return;
-      }
+      setQrPanel(data.payment?.qr ? { qr: data.payment.qr, amount: data.payment.amount, bookingId: booking.bookingId } : null);
 
       setStatusTone("success");
       setStatus(
@@ -954,9 +1197,7 @@ function BookingWidget() {
       </button>
       {status ? <p className={`status-line ${statusTone === "error" ? "error" : ""}`}>{status}</p> : null}
       {!user ? <p className="helper-text">Login required to confirm booking.</p> : null}
-      {!onlineCheckoutLive ? (
-        <p className="helper-text">Online payment is in test mode, so no money is charged yet.</p>
-      ) : null}
+      {qrPanel ? <QrPaymentPanel {...qrPanel} kind="ride" /> : null}
     </form>
   );
 }
@@ -1116,79 +1357,6 @@ function buildMapsQuery(text) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}`;
 }
 
-function loadRazorpayScript() {
-  if (window.Razorpay) {
-    return Promise.resolve(true);
-  }
-
-  return new Promise((resolve) => {
-    const existing = document.querySelector('script[data-razorpay-sdk="true"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve(true), { once: true });
-      existing.addEventListener("error", () => resolve(false), { once: true });
-      return;
-    }
-
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-    script.setAttribute("data-razorpay-sdk", "true");
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
-
-async function openRazorpayCheckout({ bookingId, onSuccess, onFailure }) {
-  const loaded = await loadRazorpayScript();
-  if (!loaded || !window.Razorpay) {
-    throw new Error("Unable to load Razorpay checkout.");
-  }
-
-  const { data } = await api.post("/payments/razorpay-order", { bookingId });
-  const options = {
-    key: data.keyId,
-    amount: data.amount,
-    currency: data.currency,
-    name: "Chalo Omkareshwar",
-    description: `Payment for ${data.booking.bookingId}`,
-    order_id: data.orderId,
-    prefill: {
-      name: data.booking.user?.name || "",
-      email: data.booking.user?.email || "",
-      contact: data.booking.user?.phone || ""
-    },
-    notes: {
-      bookingId: data.booking.bookingId
-    },
-    theme: {
-      color: "#f97316"
-    },
-    modal: {
-      ondismiss: () => onFailure?.("Payment window closed.")
-    },
-    handler: async (response) => {
-      try {
-        await api.post("/payments/razorpay-verify", {
-          bookingId: data.booking.bookingId,
-          razorpay_order_id: response.razorpay_order_id,
-          razorpay_payment_id: response.razorpay_payment_id,
-          razorpay_signature: response.razorpay_signature
-        });
-        onSuccess?.(response, data.booking);
-      } catch (error) {
-        onFailure?.(error.response?.data?.message || "Payment verification failed.");
-      }
-    }
-  };
-
-  const razorpay = new window.Razorpay(options);
-  razorpay.on("payment.failed", (response) => {
-    onFailure?.(response.error?.description || "Payment failed.");
-  });
-  razorpay.open();
-}
-
 function HomePage() {
   const [data, setData] = useState({ featured: [], byType: {}, popularRoutes: [], categories: [] });
 
@@ -1199,31 +1367,13 @@ function HomePage() {
       "@context": "https://schema.org",
       "@type": "WebSite",
       name: "Chalo Omkareshwar",
-      url: "https://chaloomkareshwar.com"
+      url: typeof window !== "undefined" ? window.location.origin : undefined
     }
   );
 
   useEffect(() => {
     api.get("/listings/home").then((response) => setData(response.data));
   }, []);
-
-  const testimonials = [
-    {
-      name: "Aarti Sharma",
-      role: "Pilgrim",
-      quote: "The platform makes Omkareshwar travel much easier and trusted."
-    },
-    {
-      name: "Ravi Yadav",
-      role: "Driver",
-      quote: "Booking requests and earnings tracking are clear and simple."
-    },
-    {
-      name: "Mohan Singh",
-      role: "Hotel owner",
-      quote: "We finally get proper visibility for local stays and services."
-    }
-  ];
 
   return (
     <WebsiteShell>
@@ -1291,7 +1441,7 @@ function HomePage() {
             {[
               { title: "Reliable booking", text: "Book rides with clear price estimation and secure login." },
               { title: "Local discovery", text: "Find hotels, dharamshalas, restaurants and temples in one flow." },
-              { title: "Admin control", text: "Listings, bookings and users can be managed centrally." }
+              { title: "Live ride tracking", text: "See your driver on the map and get email updates at every step of the ride." }
             ].map((item) => (
               <article className="feature-card" key={item.title}>
                 <h3>{item.title}</h3>
@@ -1301,40 +1451,6 @@ function HomePage() {
           </div>
         </section>
 
-        <section className="section">
-          <SectionHeading
-            eyebrow="Testimonials"
-            title="What different users expect from the platform"
-            subtitle="Social proof section ready for part 2 and part 3 expansion."
-          />
-          <div className="testimonial-grid">
-            {testimonials.map((item) => (
-              <article className="testimonial-card" key={item.name}>
-                <p>"{item.quote}"</p>
-                <strong>{item.name}</strong>
-                <span>{item.role}</span>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <footer className="site-footer">
-          <div>
-            <strong>Chalo Omkareshwar</strong>
-            <p>Travel smarter across Omkareshwar and nearby regions.</p>
-          </div>
-          <div className="footer-links">
-            <Link to="/">About</Link>
-            <Link to="/category/service">Services</Link>
-            <Link to="/login">Support</Link>
-            <Link to="/">Privacy Policy</Link>
-            <Link to="/">Terms & Conditions</Link>
-          </div>
-          <div>
-            <p>Contact: support@chaloomkareshwar.com</p>
-            <p>Phone: +91 90000 00000</p>
-          </div>
-        </footer>
       </main>
     </WebsiteShell>
   );
@@ -1935,6 +2051,12 @@ function AuthPage({ mode }) {
             {loading ? "Please wait..." : isLogin ? "Login" : "Register"}
           </button>
           {error ? <p className="status-line error">{error}</p> : null}
+          {!isLogin ? (
+            <p className="helper-text">
+              By registering you agree to our <Link to="/terms">Terms &amp; Conditions</Link> and{" "}
+              <Link to="/privacy">Privacy Policy</Link>.
+            </p>
+          ) : null}
           <p className="helper-text">
             {isLogin ? (
               <Link to="/register">Need an account? Register here</Link>
@@ -1968,7 +2090,8 @@ function DashboardPage() {
   const [submitting, setSubmitting] = useState(false);
   const [shareLocation, setShareLocation] = useState(true);
   const [estimate, setEstimate] = useState(null);
-  const { options: paymentOptions, onlineCheckoutLive } = usePaymentOptions();
+  const { options: paymentOptions } = usePaymentOptions();
+  const [qrPanel, setQrPanel] = useState(null);
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -2013,7 +2136,7 @@ function DashboardPage() {
 
   // While a ride is live the rider keeps the driver's map pin up to date.
   const activeBooking = bookings.find((item) => ACTIVE_RIDE_STATUSES.includes(item.status));
-  useLiveLocationReporter(activeBooking?.bookingId, shareLocation && Boolean(activeBooking));
+  useLiveLocationReporter(activeBooking?.bookingId, Boolean(activeBooking?.shareLocation));
 
   if (!auth.user) {
     return <Navigate to="/login" replace />;
@@ -2031,27 +2154,11 @@ function DashboardPage() {
       setMessage("");
 
       const pickupLocation = shareLocation ? await requestCurrentPosition() : null;
-      const { data } = await api.post("/bookings", { ...form, pickupLocation });
+      const { data } = await api.post("/bookings", { ...form, pickupLocation, shareLocation: Boolean(pickupLocation) });
       const booking = data.booking;
       setBookings((current) => [booking, ...current]);
 
-      if (data.payment?.requiresCheckout) {
-        setMessageTone("success");
-        setMessage("Opening secure checkout...");
-        await openRazorpayCheckout({
-          bookingId: booking.bookingId,
-          onSuccess: async () => {
-            setMessageTone("success");
-            setMessage(`Payment received. Booking ${booking.bookingId} is confirmed.`);
-            await refreshBookings();
-          },
-          onFailure: (failureMessage) => {
-            setMessageTone("error");
-            setMessage(`${failureMessage} Booking ${booking.bookingId} is saved and still payable.`);
-          }
-        });
-        return;
-      }
+      setQrPanel(data.payment?.qr ? { qr: data.payment.qr, amount: data.payment.amount, bookingId: booking.bookingId } : null);
 
       setMessageTone("success");
       setMessage(
@@ -2211,10 +2318,8 @@ function DashboardPage() {
             </button>
           </form>
           {message ? <p className={`status-line ${messageTone === "error" ? "error" : ""}`}>{message}</p> : null}
-          {!onlineCheckoutLive ? (
-            <p className="helper-text">Online payment is in test mode right now, so nothing is charged.</p>
-          ) : null}
-          {activeBooking && shareLocation ? (
+          {qrPanel ? <QrPaymentPanel {...qrPanel} kind="ride" /> : null}
+          {activeBooking?.shareLocation ? (
             <p className="helper-text">
               Sharing your live location for booking {activeBooking.bookingId} so the driver can reach you.
             </p>
@@ -2482,13 +2587,14 @@ function ListingDirectoryPage({ type, title, eyebrow, subtitle, detailBasePath }
 function TableBookingCard({ listing, slug }) {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { options: paymentOptions, onlineCheckoutLive } = usePaymentOptions();
+  const { options: paymentOptions } = usePaymentOptions();
+  const [qrPanel, setQrPanel] = useState(null);
   const [form, setForm] = useState({
     guestName: "",
     guestPhone: "",
     bookingDate: "",
     bookingTime: "",
-    guests: 2,
+    guests: "2",
     notes: "",
     paymentMethod: "cash"
   });
@@ -2509,7 +2615,7 @@ function TableBookingCard({ listing, slug }) {
 
   useEffect(() => {
     api
-      .get(`/table-bookings/${slug}/quote`, { params: { guests: form.guests } })
+      .get(`/table-bookings/${slug}/quote`, { params: { guests: Math.min(40, Math.max(1, Number(form.guests) || 1)) } })
       .then((response) => setQuote(response.data))
       .catch(() => setQuote(null));
   }, [slug, form.guests]);
@@ -2524,7 +2630,8 @@ function TableBookingCard({ listing, slug }) {
     try {
       setSubmitting(true);
       setStatus("");
-      const { data } = await api.post(`/table-bookings/${slug}`, form);
+      const { data } = await api.post(`/table-bookings/${slug}`, { ...form, guests: Number(form.guests) || 1 });
+      setQrPanel(data.payment?.qr ? { qr: data.payment.qr, amount: data.payment.amount, bookingId: data.booking.bookingId } : null);
       setStatusTone("success");
       setStatus(
         `Table request ${data.booking.bookingId} placed for ${data.booking.guests} guest(s) on ` +
@@ -2571,8 +2678,10 @@ function TableBookingCard({ listing, slug }) {
           type="number"
           min="1"
           max="40"
+          aria-label="Number of guests"
           value={form.guests}
-          onChange={(e) => setForm({ ...form, guests: Number(e.target.value) || 1 })}
+          onChange={(e) => setForm({ ...form, guests: e.target.value })}
+          onBlur={() => setForm((current) => ({ ...current, guests: String(Math.min(40, Math.max(1, Number(current.guests) || 1))) }))}
         />
         <input
           placeholder="Any special request (optional)"
@@ -2601,9 +2710,7 @@ function TableBookingCard({ listing, slug }) {
       </form>
       {status ? <p className={`status-line ${statusTone === "error" ? "error" : ""}`}>{status}</p> : null}
       {!user ? <p className="helper-text">Login to reserve a table.</p> : null}
-      {!onlineCheckoutLive ? (
-        <p className="helper-text">Online payment is in test mode, so nothing is charged yet.</p>
-      ) : null}
+      {qrPanel ? <QrPaymentPanel {...qrPanel} kind="table" /> : null}
     </article>
   );
 }
@@ -3167,6 +3274,34 @@ function DriverApplyPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const [uploading, setUploading] = useState({});
+  const [uploadNames, setUploadNames] = useState({});
+
+  const uploadDocument = async (key, file) => {
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      setMessage("That file is larger than 3 MB. Please choose a smaller photo or PDF.");
+      return;
+    }
+    try {
+      setMessage("");
+      setUploading((current) => ({ ...current, [key]: true }));
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Could not read the file."));
+        reader.readAsDataURL(file);
+      });
+      const { data } = await api.post("/uploads/driver-document", { dataUrl, filename: file.name });
+      setForm((current) => ({ ...current, documents: { ...current.documents, [key]: data.url } }));
+      setUploadNames((current) => ({ ...current, [key]: file.name }));
+    } catch (error) {
+      setMessage(error.response?.data?.message || error.message || "Upload failed. Please try again.");
+    } finally {
+      setUploading((current) => ({ ...current, [key]: false }));
+    }
+  };
+
   const handleChange = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const handleDocumentChange = (key, value) =>
     setForm((current) => ({ ...current, documents: { ...current.documents, [key]: value } }));
@@ -3190,6 +3325,7 @@ function DriverApplyPage() {
         licenseNumber: "",
         aadharNumber: "",
         experienceYears: 0,
+        password: "",
         documents: {
           driverPhoto: "",
           licenseCopy: "",
@@ -3216,71 +3352,102 @@ function DriverApplyPage() {
             subtitle="Apply for bike, auto, cab or traveller onboarding."
           />
           <form className="driver-form" onSubmit={submitDriver}>
-            <input placeholder="Full name" value={form.name} onChange={(e) => handleChange("name", e.target.value)} />
-            <input placeholder="Mobile number" value={form.mobile} onChange={(e) => handleChange("mobile", e.target.value)} />
-            <input placeholder="Email" value={form.email} onChange={(e) => handleChange("email", e.target.value)} />
-            <input placeholder="Address" value={form.address} onChange={(e) => handleChange("address", e.target.value)} />
-            <select value={form.vehicleType} onChange={(e) => handleChange("vehicleType", e.target.value)}>
-              <option value="bike">Bike</option>
-              <option value="auto">Auto</option>
-              <option value="cab">Cab</option>
-              <option value="traveller">Traveller</option>
-            </select>
-            <input
-              placeholder="Vehicle number"
-              value={form.vehicleNumber}
-              onChange={(e) => handleChange("vehicleNumber", e.target.value)}
-            />
-            <input
-              placeholder="License number"
-              value={form.licenseNumber}
-              onChange={(e) => handleChange("licenseNumber", e.target.value)}
-            />
-            <input
-              placeholder="Aadhar number"
-              value={form.aadharNumber}
-              onChange={(e) => handleChange("aadharNumber", e.target.value)}
-            />
-            <input
-              type="number"
-              placeholder="Years of experience"
-              value={form.experienceYears}
-              onChange={(e) => handleChange("experienceYears", Number(e.target.value))}
-            />
-            <input
-              type="password"
-              placeholder="Choose a login password (min 8 characters)"
-              autoComplete="new-password"
-              value={form.password}
-              onChange={(e) => handleChange("password", e.target.value)}
-            />
-            <input
-              placeholder="Driver photo URL"
-              value={form.documents.driverPhoto}
-              onChange={(e) => handleDocumentChange("driverPhoto", e.target.value)}
-            />
-            <input
-              placeholder="License copy URL"
-              value={form.documents.licenseCopy}
-              onChange={(e) => handleDocumentChange("licenseCopy", e.target.value)}
-            />
-            <input placeholder="RC book URL" value={form.documents.rcBook} onChange={(e) => handleDocumentChange("rcBook", e.target.value)} />
-            <input
-              placeholder="Aadhar card URL"
-              value={form.documents.aadharCard}
-              onChange={(e) => handleDocumentChange("aadharCard", e.target.value)}
-            />
-            <input
-              placeholder="Vehicle photo URL"
-              value={form.documents.vehiclePhoto}
-              onChange={(e) => handleDocumentChange("vehiclePhoto", e.target.value)}
-            />
-            <input
-              placeholder="Insurance copy URL"
-              value={form.documents.insuranceCopy}
-              onChange={(e) => handleDocumentChange("insuranceCopy", e.target.value)}
-            />
-            <button className="primary-button" type="submit" disabled={loading}>
+            <div className="form-section-title">Personal details</div>
+            <label className="field">
+              <span>Full name</span>
+              <input placeholder="e.g. Ramesh Kumar" value={form.name} onChange={(e) => handleChange("name", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Mobile number</span>
+              <input inputMode="tel" placeholder="10-digit mobile" value={form.mobile} onChange={(e) => handleChange("mobile", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Email</span>
+              <input type="email" placeholder="name@example.com" value={form.email} onChange={(e) => handleChange("email", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Address</span>
+              <input placeholder="Town / area" value={form.address} onChange={(e) => handleChange("address", e.target.value)} />
+            </label>
+
+            <div className="form-section-title">Vehicle and licence</div>
+            <label className="field">
+              <span>Vehicle type</span>
+              <select value={form.vehicleType} onChange={(e) => handleChange("vehicleType", e.target.value)}>
+                <option value="bike">Bike</option>
+                <option value="auto">Auto</option>
+                <option value="cab">Cab</option>
+                <option value="traveller">Traveller</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Vehicle number</span>
+              <input placeholder="MP09 AB 1234" value={form.vehicleNumber} onChange={(e) => handleChange("vehicleNumber", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>License number</span>
+              <input value={form.licenseNumber} onChange={(e) => handleChange("licenseNumber", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Aadhar number</span>
+              <input inputMode="numeric" value={form.aadharNumber} onChange={(e) => handleChange("aadharNumber", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Years of experience</span>
+              <input
+                type="number"
+                min="0"
+                value={form.experienceYears}
+                onChange={(e) => handleChange("experienceYears", e.target.value === "" ? "" : Number(e.target.value))}
+              />
+            </label>
+            <label className="field">
+              <span>Login password</span>
+              <input
+                type="password"
+                placeholder="At least 8 characters"
+                autoComplete="new-password"
+                value={form.password}
+                onChange={(e) => handleChange("password", e.target.value)}
+              />
+            </label>
+
+            <div className="form-section-title">Documents (photo or PDF, up to 3 MB each)</div>
+            {[
+              ["driverPhoto", "Your photo", true],
+              ["licenseCopy", "Driving licence copy", true],
+              ["rcBook", "Vehicle RC book", true],
+              ["aadharCard", "Aadhar card (optional)", false],
+              ["vehiclePhoto", "Vehicle photo (optional)", false],
+              ["insuranceCopy", "Insurance copy (optional)", false]
+            ].map(([key, label, required]) => (
+              <label className="field" key={key}>
+                <span>
+                  {label}
+                  {required ? " *" : ""}
+                </span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  disabled={uploading[key]}
+                  onChange={(e) => uploadDocument(key, e.target.files?.[0])}
+                />
+                <small className="helper-text">
+                  {uploading[key]
+                    ? "Uploading..."
+                    : form.documents[key]
+                      ? `Uploaded: ${uploadNames[key] || "file"}`
+                      : required
+                        ? "Required"
+                        : "Optional"}
+                </small>
+              </label>
+            ))}
+            <p className="helper-text form-wide">
+              Your documents are stored privately and only our verification team can open them. See our{" "}
+              <Link to="/privacy">Privacy Policy</Link>.
+            </p>
+            <button className="primary-button" type="submit" disabled={loading || Object.values(uploading).some(Boolean)}>
               {loading ? "Submitting..." : "Submit Application"}
             </button>
           </form>
@@ -3352,12 +3519,54 @@ function DriverLoginPage() {
   );
 }
 
+function timeAgo(value) {
+  if (!value) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
+  if (seconds < 10) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  return `${Math.round(minutes / 60)} h ago`;
+}
+
+/** A small street map (OpenStreetMap) centred on one live position. */
+function LiveMap({ lat, lng, title, updatedAt, href }) {
+  const span = 0.008;
+  const bbox = [lng - span, lat - span * 0.6, lng + span, lat + span * 0.6].map((n) => n.toFixed(5)).join(",");
+  const src = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat},${lng}`;
+
+  return (
+    <div className="live-map">
+      <div className="live-map-head">
+        <strong>{title}</strong>
+        {updatedAt ? <span>Updated {timeAgo(updatedAt)}</span> : null}
+      </div>
+      <iframe title={title} src={src} loading="lazy" />
+      <a className="link-button" href={href || `https://www.google.com/maps?q=${lat},${lng}`} target="_blank" rel="noreferrer">
+        Open in Google Maps
+      </a>
+    </div>
+  );
+}
+
+const PAYMENT_CHOICE_LABELS = { cash: "Cash", qr: "QR / UPI", online: "Online" };
+const paymentChoiceLabel = (choice) => PAYMENT_CHOICE_LABELS[choice] || "Cash";
+const statusText = (status = "") => String(status).replace(/_/g, " ");
+
 function DriverDashboardPage() {
   const { driver, logout } = useDriverAuth();
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState("");
   const [actionId, setActionId] = useState("");
+  const [passengerMap, setPassengerMap] = useState(null);
+  const [sharing, setSharing] = useState(() => {
+    try {
+      return window.localStorage.getItem("co_driver_sharing") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   const loadDashboard = async () => {
     try {
@@ -3374,48 +3583,101 @@ function DriverDashboardPage() {
   useEffect(() => {
     if (!driver) return;
     loadDashboard();
-    const timer = setInterval(loadDashboard, 20000);
+    const timer = setInterval(loadDashboard, 15000);
     return () => clearInterval(timer);
   }, [driver]);
+
+  const bookings = dashboard?.bookings || [];
+  const stats = dashboard?.stats || {};
+  const isOnline = Boolean(dashboard?.driver?.isOnline);
+  useDriverPresenceReporter(isOnline, setActionMessage);
+  const liveRides = bookings.filter((item) => ["driver_assigned", "driver_reached", "ride_started"].includes(item.status));
+  useDriverLocationReporter(
+    liveRides.map((item) => item._id),
+    sharing && liveRides.length > 0
+  );
 
   if (!driver) {
     return <Navigate to="/driver/login" replace />;
   }
 
-  const respond = async (bookingId, decision) => {
+  const togglePresence = async () => {
+    try {
+      setActionMessage("");
+      if (isOnline) {
+        const { data } = await driverApi.patch("/drivers/auth/presence", { online: false });
+        setActionMessage(data.message);
+      } else {
+        const location = await requestCurrentPosition({ timeout: 12000 });
+        if (!location) {
+          setActionMessage("Allow location access in your browser, then press Go online again. We need it to send you nearby rides.");
+          return;
+        }
+        const { data } = await driverApi.patch("/drivers/auth/presence", { online: true, location });
+        setActionMessage(data.message);
+      }
+      await loadDashboard();
+    } catch (error) {
+      setActionMessage(error.response?.data?.message || "Could not change your online status.");
+    }
+  };
+
+  const toggleSharing = () => {
+    const next = !sharing;
+    setSharing(next);
+    try {
+      window.localStorage.setItem("co_driver_sharing", next ? "1" : "0");
+    } catch {
+      /* storage can be unavailable in private mode */
+    }
+  };
+
+  const runAction = async (bookingId, request, successText) => {
     try {
       setActionId(bookingId);
       setActionMessage("");
-      await driverApi.patch(`/drivers/auth/bookings/${bookingId}/respond`, { decision });
+      await request();
       await loadDashboard();
-      setActionMessage(decision === "accept" ? "Booking accepted." : "Booking rejected.");
+      setActionMessage(successText);
     } catch (error) {
-      setActionMessage(error.response?.data?.message || "Unable to update booking.");
+      setActionMessage(error.response?.data?.message || "Unable to update this ride.");
     } finally {
       setActionId("");
     }
   };
 
-  /**
-   * Opens the passenger's most recently reported position. Fetched on demand so
-   * the driver always gets the current pin rather than one cached at page load.
-   */
-  const openLiveLocation = async (bookingId) => {
+  const respond = (bookingId, decision) =>
+    runAction(
+      bookingId,
+      async () => {
+        // Accepting sends the driver's current position so the rider's email can show where the driver is.
+        const location = decision === "accept" ? await requestCurrentPosition({ timeout: 6000 }) : null;
+        await driverApi.patch(`/drivers/auth/bookings/${bookingId}/respond`, { decision, location });
+      },
+      decision === "accept" ? "Ride accepted. Share your live location so the rider can see you coming." : "Ride rejected. It was offered to the next driver."
+    );
+
+  const moveRide = (bookingId, status, successText) =>
+    runAction(bookingId, () => driverApi.patch(`/drivers/auth/bookings/${bookingId}/status`, { status }), successText);
+
+  const collectPayment = (bookingId) =>
+    runAction(bookingId, () => driverApi.patch(`/drivers/auth/bookings/${bookingId}/collect-payment`, {}), "Payment marked as received.");
+
+  /** Shows the passenger's latest shared position on a map, fetched fresh each time. */
+  const showPassengerLocation = async (bookingId) => {
     try {
       setActionMessage("");
       const { data } = await driverApi.get(`/drivers/auth/bookings/${bookingId}/location`);
-      if (!data.hasLocation || !data.mapsLink) {
+      if (!data.hasLocation) {
+        setPassengerMap(null);
         setActionMessage("This passenger has not shared a live location. Use the pickup map instead.");
         return;
       }
-      window.open(data.mapsLink, "_blank", "noreferrer");
+      setPassengerMap({ id: bookingId, lat: data.location.lat, lng: data.location.lng, updatedAt: data.updatedAt, href: data.mapsLink });
     } catch (error) {
       setActionMessage(error.response?.data?.message || "Unable to load the passenger location.");
     }
   };
-
-  const bookings = dashboard?.bookings || [];
-  const stats = dashboard?.stats || {};
 
   return (
     <WebsiteShell>
@@ -3454,11 +3716,42 @@ function DriverDashboardPage() {
             </button>
           </div>
 
+          <div className={`share-card ${isOnline ? "on" : ""}`}>
+            <div>
+              <strong>{isOnline ? "You are online" : "You are offline"}</strong>
+              <p>
+                {isOnline
+                  ? "You will get ride requests that are close to you. Keep this page open so your location stays current."
+                  : "Go online to start receiving ride requests near you. Your browser will ask for location permission."}
+              </p>
+            </div>
+            <button className={isOnline ? "ghost-button" : "primary-button"} type="button" onClick={togglePresence}>
+              {isOnline ? "Go offline" : "Go online"}
+            </button>
+          </div>
+
+          {liveRides.length ? (
+            <div className={`share-card ${sharing ? "on" : ""}`}>
+              <div>
+                <strong>{sharing ? "Sharing your live location with the rider" : "Live location is off"}</strong>
+                <p>
+                  {sharing
+                    ? "Keep this page open while you drive. The rider sees your position on their tracking map."
+                    : "Turn it on so the rider can watch you arrive. Your browser will ask for location permission."}
+                </p>
+              </div>
+              <button className={sharing ? "ghost-button" : "primary-button"} type="button" onClick={toggleSharing}>
+                {sharing ? "Stop sharing" : "Share my live location"}
+              </button>
+            </div>
+          ) : null}
+
           {actionMessage ? <p className="status-line">{actionMessage}</p> : null}
 
           <div className="booking-list">
             {bookings.map((booking) => {
-              const isActionable = ["pending", "driver_assigned"].includes(booking.status);
+              const busy = actionId === booking._id;
+              const unpaid = booking.paymentStatus !== "paid";
               return (
                 <article className="booking-card" key={booking._id}>
                   <div className="booking-card-head">
@@ -3468,14 +3761,24 @@ function DriverDashboardPage() {
                         {booking.pickup} -&gt; {booking.destination}
                       </p>
                     </div>
-                    <span className="badge">{booking.status}</span>
+                    <span className="badge">{statusText(booking.status)}</span>
                   </div>
                   <p>
-                    Passenger: {booking.user?.name || "-"} | {booking.user?.phone || booking.user?.email || "-"}
+                    Passenger: {booking.user?.name || "-"} |{" "}
+                    {booking.user?.phone ? <a href={`tel:${booking.user.phone}`}>{booking.user.phone}</a> : booking.user?.email || "-"}
                   </p>
                   <p>
-                    Vehicle: {booking.vehicleType} | Fare: Rs {booking.totalAmount} | Payment: {booking.paymentStatus}
+                    Vehicle: {booking.vehicleType} | Fare: Rs {booking.totalAmount} | Payment: {paymentChoiceLabel(booking.paymentChoice)} (
+                    {booking.paymentStatus})
                   </p>
+                  {booking.paymentChoice === "qr" && unpaid && booking.paymentReference ? (
+                    <p className="helper-text">
+                      Rider reported a QR payment, reference <strong>{booking.paymentReference}</strong>. Check your UPI app, then confirm below.
+                    </p>
+                  ) : null}
+                  {booking.paymentChoice === "cash" && unpaid && ["ride_started", "ride_completed"].includes(booking.status) ? (
+                    <p className="helper-text">Collect Rs {booking.totalAmount} in cash from the passenger.</p>
+                  ) : null}
                   <p>
                     {booking.bookingDate} {booking.bookingTime}
                   </p>
@@ -3486,30 +3789,55 @@ function DriverDashboardPage() {
                     <a href={buildMapsQuery(`${booking.pickup} to ${booking.destination}`)} target="_blank" rel="noreferrer">
                       Route map
                     </a>
-                    <button className="link-button" type="button" onClick={() => openLiveLocation(booking._id)}>
-                      Passenger live location
-                    </button>
+                    {["pending", "driver_assigned", "driver_reached", "ride_started"].includes(booking.status) ? (
+                      <button className="link-button" type="button" onClick={() => showPassengerLocation(booking._id)}>
+                        Passenger live location
+                      </button>
+                    ) : null}
                   </div>
-                  {isActionable ? (
-                    <div className="hero-actions">
-                      <button
-                        className="primary-button"
-                        type="button"
-                        onClick={() => respond(booking._id, "accept")}
-                        disabled={actionId === booking._id}
-                      >
-                        Accept
-                      </button>
-                      <button
-                        className="ghost-button"
-                        type="button"
-                        onClick={() => respond(booking._id, "reject")}
-                        disabled={actionId === booking._id}
-                      >
-                        Reject
-                      </button>
-                    </div>
+                  {passengerMap?.id === booking._id ? (
+                    <LiveMap lat={passengerMap.lat} lng={passengerMap.lng} title="Passenger location" updatedAt={passengerMap.updatedAt} href={passengerMap.href} />
                   ) : null}
+                  <div className="hero-actions">
+                    {booking.status === "pending" ? (
+                      <>
+                        <button className="primary-button" type="button" onClick={() => respond(booking._id, "accept")} disabled={busy}>
+                          Accept
+                        </button>
+                        <button className="ghost-button" type="button" onClick={() => respond(booking._id, "reject")} disabled={busy}>
+                          Reject
+                        </button>
+                      </>
+                    ) : null}
+                    {booking.status === "driver_assigned" ? (
+                      <>
+                        <button className="primary-button" type="button" onClick={() => moveRide(booking._id, "driver_reached", "Marked as arrived at pickup.")} disabled={busy}>
+                          I have reached pickup
+                        </button>
+                        <button className="ghost-button" type="button" onClick={() => moveRide(booking._id, "ride_started", "Ride started.")} disabled={busy}>
+                          Start ride
+                        </button>
+                        <button className="ghost-button" type="button" onClick={() => respond(booking._id, "reject")} disabled={busy}>
+                          Reject
+                        </button>
+                      </>
+                    ) : null}
+                    {booking.status === "driver_reached" ? (
+                      <button className="primary-button" type="button" onClick={() => moveRide(booking._id, "ride_started", "Ride started.")} disabled={busy}>
+                        Start ride
+                      </button>
+                    ) : null}
+                    {booking.status === "ride_started" ? (
+                      <button className="primary-button" type="button" onClick={() => moveRide(booking._id, "ride_completed", "Ride completed. Collect the payment next.")} disabled={busy}>
+                        Complete ride
+                      </button>
+                    ) : null}
+                    {["ride_completed", "payment_settled"].includes(booking.status) && unpaid ? (
+                      <button className="primary-button" type="button" onClick={() => collectPayment(booking._id)} disabled={busy}>
+                        {booking.paymentChoice === "qr" ? "QR payment received" : `Cash Rs ${booking.totalAmount} collected`}
+                      </button>
+                    ) : null}
+                  </div>
                 </article>
               );
             })}
@@ -3523,18 +3851,18 @@ function DriverDashboardPage() {
 
 function MyBookingsPage() {
   const { user } = useAuth();
+  const { qr } = usePaymentOptions();
   const [bookings, setBookings] = useState([]);
   const [tableBookings, setTableBookings] = useState([]);
   const [activeTab, setActiveTab] = useState("upcoming");
   const [selectedBooking, setSelectedBooking] = useState(null);
   const [tableMessage, setTableMessage] = useState("");
+  const [rideMessage, setRideMessage] = useState("");
+  const [payingFor, setPayingFor] = useState("");
+  const [confirmCancel, setConfirmCancel] = useState("");
 
   const activeRide = bookings.find((item) => ACTIVE_RIDE_STATUSES.includes(item.status));
-  useLiveLocationReporter(activeRide?.bookingId, Boolean(activeRide));
-
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
+  useLiveLocationReporter(activeRide?.bookingId, Boolean(activeRide?.shareLocation));
 
   const loadBookings = async () => {
     const { data } = await api.get("/bookings/mine");
@@ -3545,6 +3873,32 @@ function MyBookingsPage() {
     const { data } = await api.get("/table-bookings/mine");
     setTableBookings(data.bookings || []);
   };
+
+  const openBooking = async (bookingId) => {
+    const { data } = await api.get(`/bookings/${bookingId}`);
+    setSelectedBooking(data);
+  };
+
+  useEffect(() => {
+    if (!user) return;
+    loadBookings().catch(() => setBookings([]));
+    loadTableBookings().catch(() => setTableBookings([]));
+  }, [user]);
+
+  // Keep the tracking panel (driver position, status) fresh while it is open.
+  useEffect(() => {
+    if (!selectedBooking) return undefined;
+    const bookingId = selectedBooking.booking.bookingId;
+    const timer = setInterval(() => {
+      openBooking(bookingId).catch(() => {});
+      loadBookings().catch(() => {});
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [selectedBooking?.booking?.bookingId]);
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
 
   const cancelTable = async (bookingId) => {
     try {
@@ -3557,27 +3911,61 @@ function MyBookingsPage() {
     }
   };
 
-  useEffect(() => {
-    loadBookings();
-    loadTableBookings().catch(() => setTableBookings([]));
-  }, []);
+  const cancelRide = async (booking) => {
+    try {
+      setRideMessage("");
+      await api.patch(`/bookings/${booking._id}/cancel`);
+      setConfirmCancel("");
+      await loadBookings();
+      setSelectedBooking(null);
+      setRideMessage(`Ride ${booking.bookingId} cancelled.`);
+    } catch (error) {
+      setRideMessage(error.response?.data?.message || "Unable to cancel this ride.");
+    }
+  };
 
-  useEffect(() => {
-    if (!selectedBooking) return;
-    const timer = setInterval(() => openBooking(selectedBooking.booking.bookingId), 20000);
-    return () => clearInterval(timer);
-  }, [selectedBooking]);
+  const chooseRidePayment = async (booking, method) => {
+    try {
+      setRideMessage("");
+      if (booking.paymentChoice !== method) {
+        await api.patch(`/bookings/${booking.bookingId}/payment-method`, { paymentMethod: method });
+        await loadBookings();
+      }
+      setPayingFor(method === "qr" ? booking.bookingId : "");
+    } catch (error) {
+      setRideMessage(error.response?.data?.message || "Unable to change the payment method.");
+    }
+  };
+
+  const toggleSharing = async (booking) => {
+    try {
+      setRideMessage("");
+      if (booking.shareLocation) {
+        await api.patch(`/bookings/${booking.bookingId}/sharing`, { share: false });
+      } else {
+        const position = await requestCurrentPosition();
+        if (!position) {
+          setRideMessage("Location permission was not granted, so nothing is being shared.");
+          return;
+        }
+        await api.patch(`/bookings/${booking.bookingId}/location`, position);
+      }
+      await loadBookings();
+      await openBooking(booking.bookingId);
+    } catch (error) {
+      setRideMessage(error.response?.data?.message || "Unable to change location sharing.");
+    }
+  };
 
   const filtered = bookings.filter((booking) => {
-    if (activeTab === "upcoming") return ["pending", "driver_assigned", "driver_reached", "ride_started"].includes(booking.status);
+    if (activeTab === "upcoming") return ACTIVE_RIDE_STATUSES.includes(booking.status);
     if (activeTab === "completed") return ["ride_completed", "payment_settled"].includes(booking.status);
     return booking.status === "cancelled";
   });
 
-  const openBooking = async (bookingId) => {
-    const { data } = await api.get(`/bookings/${bookingId}`);
-    setSelectedBooking(data);
-  };
+  const tracked = selectedBooking?.booking;
+  const trackedActive = tracked ? ACTIVE_RIDE_STATUSES.includes(tracked.status) : false;
+  const driverPoint = trackedActive && tracked?.driverLocation?.lat ? tracked.driverLocation : null;
 
   return (
     <WebsiteShell>
@@ -3591,36 +3979,83 @@ function MyBookingsPage() {
               </button>
             ))}
           </div>
+          {rideMessage ? <p className="status-line">{rideMessage}</p> : null}
           <div className="booking-list">
-            {filtered.map((booking) => (
-              <article className="booking-card" key={booking._id}>
-                <div className="booking-card-head">
-                  <div>
-                    <strong>{booking.bookingId}</strong>
-                    <p>
-                      {booking.pickup} -&gt; {booking.destination}
-                    </p>
+            {filtered.map((booking) => {
+              const canPay = booking.paymentStatus === "pending" && booking.status !== "cancelled";
+              const canCancel = ["pending", "driver_assigned"].includes(booking.status);
+              return (
+                <article className="booking-card" key={booking._id}>
+                  <div className="booking-card-head">
+                    <div>
+                      <strong>{booking.bookingId}</strong>
+                      <p>
+                        {booking.pickup} -&gt; {booking.destination}
+                      </p>
+                    </div>
+                    <span className="badge">{statusText(booking.status)}</span>
                   </div>
-                  <span className="badge">{booking.status}</span>
-                </div>
-                <p>
-                  {booking.vehicleType} | Rs {booking.totalAmount} | {booking.paymentStatus}
-                </p>
-                <p>
-                  {booking.bookingDate} {booking.bookingTime}
-                </p>
-                <div className="hero-actions">
-                  <button className="ghost-button" type="button" onClick={() => openBooking(booking.bookingId)}>
-                    View live status
-                  </button>
-                </div>
-              </article>
-            ))}
+                  <p>
+                    {booking.vehicleType} | Rs {booking.totalAmount} | {paymentChoiceLabel(booking.paymentChoice)} ({booking.paymentStatus})
+                  </p>
+                  <p>
+                    {booking.bookingDate} {booking.bookingTime}
+                  </p>
+                  <div className="hero-actions">
+                    <button className="ghost-button" type="button" onClick={() => openBooking(booking.bookingId)}>
+                      View live status
+                    </button>
+                    {canPay && qr ? (
+                      <button className="ghost-button" type="button" onClick={() => chooseRidePayment(booking, "qr")}>
+                        {booking.paymentChoice === "qr" ? "Pay with QR" : "Pay by QR instead"}
+                      </button>
+                    ) : null}
+                    {canPay && booking.paymentChoice === "qr" ? (
+                      <button className="ghost-button" type="button" onClick={() => chooseRidePayment(booking, "cash")}>
+                        Pay cash instead
+                      </button>
+                    ) : null}
+                    {canCancel && confirmCancel !== booking.bookingId ? (
+                      <button className="ghost-button" type="button" onClick={() => setConfirmCancel(booking.bookingId)}>
+                        Cancel ride
+                      </button>
+                    ) : null}
+                  </div>
+                  {confirmCancel === booking.bookingId ? (
+                    <div className="confirm-row">
+                      <span>
+                        {booking.status === "pending"
+                          ? "Cancel this ride?"
+                          : "A driver is already assigned, so a cancellation fee may apply. Cancel anyway?"}
+                      </span>
+                      <button className="primary-button" type="button" onClick={() => cancelRide(booking)}>
+                        Yes, cancel ride
+                      </button>
+                      <button className="ghost-button" type="button" onClick={() => setConfirmCancel("")}>
+                        Keep ride
+                      </button>
+                    </div>
+                  ) : null}
+                  {payingFor === booking.bookingId && qr ? (
+                    <QrPaymentPanel
+                      qr={qr}
+                      amount={booking.totalAmount}
+                      bookingId={booking.bookingId}
+                      reference={booking.paymentReference}
+                      paid={booking.paymentStatus === "paid"}
+                      onReported={loadBookings}
+                    />
+                  ) : null}
+                </article>
+              );
+            })}
+            {!filtered.length ? <div className="empty-state">No {activeTab} rides.</div> : null}
           </div>
-          {selectedBooking ? (
+
+          {tracked ? (
             <div className="detail-panel">
               <h3>Live Tracking</h3>
-              <StatusFlow currentStatus={selectedBooking.booking.status} bookingId={selectedBooking.booking.bookingId} />
+              <StatusFlow currentStatus={tracked.status} bookingId={tracked.bookingId} />
               <div className="map-links">
                 <a href={selectedBooking.maps.pickup} target="_blank" rel="noreferrer">Pickup location</a>
                 <a href={selectedBooking.maps.destination} target="_blank" rel="noreferrer">Destination</a>
@@ -3629,27 +4064,62 @@ function MyBookingsPage() {
               <div className="info-grid">
                 <div className="mini-info">
                   <span>Driver</span>
-                  <strong>{selectedBooking.booking.driver?.name || selectedBooking.booking.driverName || "Not assigned"}</strong>
+                  <strong>{tracked.driver?.name || tracked.driverName || "Not assigned"}</strong>
                 </div>
                 <div className="mini-info">
                   <span>Contact</span>
-                  <strong>{selectedBooking.booking.driver?.mobile || selectedBooking.booking.driverContact || "-"}</strong>
+                  <strong>
+                    {tracked.driver?.mobile || tracked.driverContact ? (
+                      <a href={`tel:${tracked.driver?.mobile || tracked.driverContact}`}>{tracked.driver?.mobile || tracked.driverContact}</a>
+                    ) : (
+                      "-"
+                    )}
+                  </strong>
                 </div>
                 <div className="mini-info">
                   <span>Vehicle</span>
-                  <strong>{selectedBooking.booking.driver?.vehicleNumber || selectedBooking.booking.driverVehicleNumber || "-"}</strong>
+                  <strong>{tracked.driver?.vehicleNumber || tracked.driverVehicleNumber || "-"}</strong>
                 </div>
                 <div className="mini-info">
                   <span>ETA</span>
                   <strong>{selectedBooking.tracking.etaMinutes} min</strong>
                 </div>
               </div>
+
+              {trackedActive ? (
+                driverPoint ? (
+                  <LiveMap
+                    lat={driverPoint.lat}
+                    lng={driverPoint.lng}
+                    title="Your driver is here"
+                    updatedAt={driverPoint.updatedAt}
+                    href={selectedBooking.tracking.driverLocationLink}
+                  />
+                ) : (
+                  <p className="helper-text">
+                    {tracked.driver || tracked.driverName
+                      ? "Your driver has not started sharing a live location yet. It will appear here automatically."
+                      : "A driver is being assigned. Their live location will appear here once they accept."}
+                  </p>
+                )
+              ) : null}
+
+              {trackedActive ? (
+                <div className="share-card inline">
+                  <div>
+                    <strong>{tracked.shareLocation ? "You are sharing your live location" : "Your live location is not shared"}</strong>
+                    <p>
+                      {tracked.shareLocation
+                        ? "The driver can see where to pick you up. Keep this page open."
+                        : "Share it so the driver can find you faster. You can stop at any time."}
+                    </p>
+                  </div>
+                  <button className={tracked.shareLocation ? "ghost-button" : "primary-button"} type="button" onClick={() => toggleSharing(tracked)}>
+                    {tracked.shareLocation ? "Stop sharing" : "Share my live location"}
+                  </button>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-          {activeRide ? (
-            <p className="helper-text">
-              Your live location is being shared with the driver for booking {activeRide.bookingId}.
-            </p>
           ) : null}
         </section>
 
@@ -3661,32 +4131,51 @@ function MyBookingsPage() {
           />
           {tableMessage ? <p className="status-line">{tableMessage}</p> : null}
           <div className="booking-list">
-            {tableBookings.map((booking) => (
-              <article className="booking-card" key={booking._id}>
-                <div className="booking-card-head">
-                  <div>
-                    <strong>{booking.bookingId}</strong>
-                    <p>{booking.restaurantName}</p>
+            {tableBookings.map((booking) => {
+              const canPay = booking.paymentStatus === "pending" && booking.status !== "cancelled";
+              return (
+                <article className="booking-card" key={booking._id}>
+                  <div className="booking-card-head">
+                    <div>
+                      <strong>{booking.bookingId}</strong>
+                      <p>{booking.restaurantName}</p>
+                    </div>
+                    <span className="badge">{booking.status}</span>
                   </div>
-                  <span className="badge">{booking.status}</span>
-                </div>
-                <p>
-                  {booking.guests} guest(s) | {booking.bookingDate} at {booking.bookingTime}
-                </p>
-                <p>
-                  {booking.totalAmount ? `Estimated Rs ${booking.totalAmount} | ` : ""}
-                  {booking.paymentChoice === "online" ? "Paying online" : "Paying at the restaurant"}
-                </p>
-                {booking.notes ? <p>Note: {booking.notes}</p> : null}
-                {["pending", "confirmed"].includes(booking.status) ? (
+                  <p>
+                    {booking.guests} guest(s) | {booking.bookingDate} at {booking.bookingTime}
+                  </p>
+                  <p>
+                    {booking.totalAmount ? `Estimated Rs ${booking.totalAmount} | ` : ""}
+                    {booking.paymentChoice === "qr" ? "QR / UPI" : "Pay at the restaurant"} ({booking.paymentStatus})
+                  </p>
+                  {booking.notes ? <p>Note: {booking.notes}</p> : null}
                   <div className="hero-actions">
-                    <button className="ghost-button" type="button" onClick={() => cancelTable(booking.bookingId)}>
-                      Cancel table
-                    </button>
+                    {canPay && qr && booking.totalAmount ? (
+                      <button className="ghost-button" type="button" onClick={() => setPayingFor(payingFor === booking.bookingId ? "" : booking.bookingId)}>
+                        {payingFor === booking.bookingId ? "Hide QR code" : "Pay with QR"}
+                      </button>
+                    ) : null}
+                    {["pending", "confirmed"].includes(booking.status) ? (
+                      <button className="ghost-button" type="button" onClick={() => cancelTable(booking.bookingId)}>
+                        Cancel table
+                      </button>
+                    ) : null}
                   </div>
-                ) : null}
-              </article>
-            ))}
+                  {payingFor === booking.bookingId && qr ? (
+                    <QrPaymentPanel
+                      qr={qr}
+                      amount={booking.totalAmount}
+                      bookingId={booking.bookingId}
+                      kind="table"
+                      reference={booking.paymentReference}
+                      paid={booking.paymentStatus === "paid"}
+                      onReported={loadTableBookings}
+                    />
+                  ) : null}
+                </article>
+              );
+            })}
             {!tableBookings.length ? <div className="empty-state">No table bookings yet.</div> : null}
           </div>
         </section>
@@ -3953,6 +4442,11 @@ export default function Website() {
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
       <Route path="/driver-apply" element={<DriverApplyPage />} />
+        <Route path="/privacy" element={<LegalRoute page="privacy" />} />
+        <Route path="/terms" element={<LegalRoute page="terms" />} />
+        <Route path="/refund-policy" element={<LegalRoute page="refund" />} />
+        <Route path="/contact" element={<ContactRoute />} />
+        <Route path="/list-your-business" element={<BusinessRoute />} />
       <Route path="/driver/login" element={<DriverLoginPage />} />
       <Route path="/driver/dashboard" element={<DriverDashboardPage />} />
       <Route path="/dashboard" element={<DashboardPage />} />

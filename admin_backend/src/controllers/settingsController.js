@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
+import PaymentSetting from "../models/PaymentSetting.js";
 import { safeUser } from "./authController.js";
 
 export async function updateAdminPassword(req, res) {
@@ -67,4 +68,48 @@ export async function updateAdminProfile(req, res) {
     message: "Profile updated successfully.",
     user: safeUser(admin)
   });
+}
+
+const UPI_PATTERN = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/;
+
+function publicPaymentSetting(setting) {
+  return {
+    qrEnabled: Boolean(setting?.qrEnabled),
+    qrImageUrl: setting?.qrImageUrl || "",
+    upiId: setting?.upiId || "",
+    payeeName: setting?.payeeName || "",
+    instructions: setting?.instructions || "",
+    updatedAt: setting?.updatedAt || null
+  };
+}
+
+export async function getPaymentSettings(_req, res) {
+  const setting = await PaymentSetting.findOne({ key: "default" }).lean();
+  res.json({ settings: publicPaymentSetting(setting) });
+}
+
+export async function updatePaymentSettings(req, res) {
+  const qrImageUrl = String(req.body?.qrImageUrl || "").trim();
+  const upiId = String(req.body?.upiId || "").trim();
+  const payeeName = String(req.body?.payeeName || "").trim().slice(0, 80);
+  const instructions = String(req.body?.instructions || "").trim().slice(0, 400);
+  const qrEnabled = Boolean(req.body?.qrEnabled);
+
+  if (qrImageUrl && !/^(\/api\/media\/[0-9a-f]{24}|https?:\/\/\S+)$/i.test(qrImageUrl)) {
+    return res.status(400).json({ message: "Upload the QR code image again, the saved link is not valid." });
+  }
+  if (upiId && !UPI_PATTERN.test(upiId)) {
+    return res.status(400).json({ message: "UPI ID looks wrong. It should look like name@bank." });
+  }
+  if (qrEnabled && !qrImageUrl) {
+    return res.status(400).json({ message: "Upload your QR code image before turning QR payments on." });
+  }
+
+  const setting = await PaymentSetting.findOneAndUpdate(
+    { key: "default" },
+    { key: "default", qrEnabled, qrImageUrl, upiId, payeeName, instructions },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+
+  res.json({ success: true, message: "Payment settings saved.", settings: publicPaymentSetting(setting) });
 }

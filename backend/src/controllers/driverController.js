@@ -3,13 +3,33 @@ import Driver from "../models/Driver.js";
 import Booking from "../models/Booking.js";
 import Notification from "../models/Notification.js";
 import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
+import { clearLoginFailures, lockedResponse, lockRemainingSeconds, recordLoginFailure } from "../middleware/security.js";
+import { settleBookingPayment } from "../utils/settlement.js";
+import { dispatchConfig, offerToNext } from "../utils/dispatch.js";
 import {
   buildBookingTracking,
   buildCoordinatesLink,
   getAdminEmail,
   getAdminWhatsAppNumber,
-  normalizePhoneNumber
+  normalizePhoneNumber,
+  buildTrackingCta,
+  describeDriverForRider
 } from "../utils/messaging.js";
+
+function parsePoint(input) {
+  const lat = Number(input?.lat);
+  const lng = Number(input?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const accuracy = Number(input?.accuracy);
+  return { lat, lng, accuracy: Number.isFinite(accuracy) ? accuracy : null };
+}
+
+function riderPayLine(booking) {
+  if (booking.paymentChoice === "qr") return "Pay by QR code (scan from My Bookings)";
+  if (booking.paymentChoice === "online") return "Paid online";
+  return "Pay cash to the driver";
+}
 import { notifyAll } from "../utils/notify.js";
 
 const MIN_PASSWORD_LENGTH = 8;
@@ -59,6 +79,19 @@ export async function applyDriver(req, res) {
     return res
       .status(400)
       .json({ message: `Choose a login password of at least ${MIN_PASSWORD_LENGTH} characters.` });
+  }
+
+  // Documents must be files uploaded through the private upload endpoint, not arbitrary links.
+  const privateDoc = /^\/api\/private-media\/[0-9a-f]{24}$/;
+  for (const [key, label] of [["driverPhoto", "your photo"], ["licenseCopy", "a copy of your driving licence"], ["rcBook", "the vehicle RC book"]]) {
+    if (!privateDoc.test(String(documents[key] || ""))) {
+      return res.status(400).json({ message: `Please upload ${label}.` });
+    }
+  }
+  for (const key of ["aadharCard", "vehiclePhoto", "insuranceCopy"]) {
+    if (documents[key] && !privateDoc.test(String(documents[key]))) {
+      return res.status(400).json({ message: "Documents must be uploaded as files." });
+    }
   }
 
   const normalizedMobile = String(mobile).trim();
@@ -145,11 +178,14 @@ export async function getMyDriverProfile(req, res) {
 export async function loginDriver(req, res) {
   const { mobile, password } = req.body;
 
-  if (!mobile || !password) {
+  if (!mobile || !password || typeof password !== "string") {
     return res.status(401).json({ message: "Mobile number and password are required." });
   }
 
   const normalizedMobile = String(mobile).trim();
+  const lockKey = `driver:${normalizedMobile}`;
+  const locked = lockRemainingSeconds(lockKey);
+  if (locked) return lockedResponse(res, locked);
   const digitsOnly = normalizePhoneNumber(normalizedMobile).replace(/^\+\d{2}/, "");
 
   // Numbers are stored in whatever form the driver typed, so match both.
@@ -159,7 +195,10 @@ export async function loginDriver(req, res) {
 
   // One generic message for every failure so this cannot be used to discover
   // which mobile numbers are registered.
-  const invalid = () => res.status(401).json({ message: "Invalid mobile number or password." });
+  const invalid = () => {
+    recordLoginFailure(lockKey);
+    return res.status(401).json({ message: "Invalid mobile number or password." });
+  };
 
   if (!driver) return invalid();
 
@@ -172,6 +211,7 @@ export async function loginDriver(req, res) {
 
   const matched = await bcrypt.compare(String(password), driver.password);
   if (!matched) return invalid();
+  clearLoginFailures(lockKey);
 
   if (!LOGIN_ALLOWED_STATUSES.includes(driver.status)) {
     return res.status(403).json({
@@ -259,17 +299,32 @@ export async function respondToBooking(req, res) {
     return res.status(400).json({ message: "Invalid decision." });
   }
 
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
   const booking = await Booking.findOne({ _id: req.params.id, driver: req.driver._id }).populate("user", "name phone email");
   if (!booking) {
     return res.status(404).json({ message: "Booking not found." });
   }
+
+  if (!["pending", "driver_assigned"].includes(booking.status)) {
+    return res.status(409).json({ message: "This ride can no longer be accepted or rejected." });
+  }
+
+  let nextDriver = null;
 
   if (decision === "accept") {
     booking.status = "driver_assigned";
     booking.driverName = req.driver.name;
     booking.driverContact = req.driver.mobile;
     booking.driverVehicleNumber = req.driver.vehicleNumber;
+    // The driver's phone position at the moment of accepting, so the rider's email can show where the driver is.
+    const point = parsePoint(req.body?.location);
+    if (point) booking.driverLocation = { ...point, updatedAt: new Date() };
   } else {
+    // Pass the ride to the next nearest driver who has not already turned it down.
+    booking.rejectedBy = [...(booking.rejectedBy || []), req.driver._id];
     booking.status = "pending";
     booking.driver = null;
     booking.driverName = "";
@@ -278,6 +333,11 @@ export async function respondToBooking(req, res) {
   }
 
   await booking.save();
+
+  if (decision === "reject") {
+    const next = await offerToNext(booking._id);
+    nextDriver = next?.driver || null;
+  }
 
   await Notification.create({
     audience: "user",
@@ -339,17 +399,20 @@ export async function respondToBooking(req, res) {
         bookingId: booking.bookingId,
         phone: riderPhone,
         email: booking.user?.email,
-        subject: `Driver confirmed - ${booking.bookingId}`,
+        subject: `Your driver is on the way - ${booking.bookingId}`,
+        cta: buildTrackingCta(),
         smsBody:
           `Driver confirmed for ${booking.bookingId}: ${req.driver.name} (${req.driver.mobile}), ` +
           `${req.driver.vehicleType} ${req.driver.vehicleNumber}. Fare Rs ${booking.totalAmount}.`,
         body:
-          `Your driver is confirmed for booking ${booking.bookingId}.\n` +
-          `Driver: ${req.driver.name} (${req.driver.mobile})\n` +
-          `Vehicle: ${req.driver.vehicleType} - ${req.driver.vehicleNumber}\n` +
-          `Route: ${routeLine}\n` +
-          `Fare: Rs ${booking.totalAmount} (${booking.paymentChoice === "online" ? "Paid online" : "Pay cash to driver"})\n` +
-          `Track route: ${tracking.routeLink}`
+          `Good news! ${req.driver.name} accepted your ride ${booking.bookingId} and is on the way to pick you up.\n` +
+          `${describeDriverForRider(booking, req.driver)}\n` +
+          `Pickup: ${booking.pickup}\n` +
+          `Drop: ${booking.destination}\n` +
+          `Fare: Rs ${booking.totalAmount}\n` +
+          `Payment: ${riderPayLine(booking)}\n` +
+          `Route map: ${tracking.routeLink}\n` +
+          `You can call the driver or reply to this email if you need help.`
       },
       {
         audience: "admin",
@@ -382,9 +445,12 @@ export async function respondToBooking(req, res) {
         phone: getAdminWhatsAppNumber(),
         email: getAdminEmail(),
         subject: `Driver rejected - ${booking.bookingId}`,
-        body: `Driver ${req.driver.name} rejected booking ${booking.bookingId} (${routeLine}). Please reassign.`
+        body: nextDriver
+          ? `Driver ${req.driver.name} rejected booking ${booking.bookingId} (${routeLine}). It was offered to ${nextDriver.name}.`
+          : `Driver ${req.driver.name} rejected booking ${booking.bookingId} (${routeLine}). No other driver is available, please assign one manually.`
       }
     ]);
+
   }
 
   res.json({ booking });
@@ -400,6 +466,10 @@ export async function getDriverBookings(req, res) {
  * up-to-date map pin instead of the address typed at booking time.
  */
 export async function getBookingLiveLocation(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
   const booking = await Booking.findOne({ _id: req.params.id, driver: req.driver._id })
     .select("bookingId pickup liveLocation pickupLocation customerName customerPhone status")
     .lean();
@@ -418,4 +488,189 @@ export async function getBookingLiveLocation(req, res) {
     mapsLink: buildCoordinatesLink(point?.lat, point?.lng),
     updatedAt: booking.liveLocation?.updatedAt || booking.pickupLocation?.capturedAt || null
   });
+}
+
+const DRIVER_STATUS_FLOW = {
+  driver_reached: ["driver_assigned"],
+  ride_started: ["driver_assigned", "driver_reached"],
+  ride_completed: ["ride_started"]
+};
+
+const STATUS_MESSAGES = {
+  driver_reached: {
+    title: "Driver Arrived",
+    text: (b) => `Your driver ${b.driverName || ""} has reached the pickup point for ${b.bookingId}.`,
+    email: (b) =>
+      `Your driver has reached your pickup point. Please meet them now.\nBooking: ${b.bookingId}\nPickup: ${b.pickup}\n${describeDriverForRider(b)}`
+  },
+  ride_started: {
+    title: "Ride Started",
+    text: (b) => `Your ride ${b.bookingId} has started.`,
+    email: (b) =>
+      `Your ride has started. Have a safe journey!\nBooking: ${b.bookingId}\nRoute: ${b.pickup} -> ${b.destination}\n${describeDriverForRider(b)}`
+  },
+  ride_completed: {
+    title: "Ride Completed",
+    text: (b) => `Your ride ${b.bookingId} is complete. Total fare Rs ${b.totalAmount}.`,
+    email: (b) =>
+      `Your ride is complete. Thank you for travelling with Chalo Omkareshwar!\nBooking: ${b.bookingId}\nRoute: ${b.pickup} -> ${b.destination}\nTotal fare: Rs ${b.totalAmount}\nPayment: ${riderPayLine(b)}\nDriver: ${b.driverName || ""}`
+  }
+};
+
+/** The driver moves the ride forward: arrived, started, completed. */
+export async function updateRideStatus(req, res) {
+  const next = String(req.body?.status || "");
+  const allowedFrom = DRIVER_STATUS_FLOW[next];
+  if (!allowedFrom) {
+    return res.status(400).json({ message: "Invalid ride status." });
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  const booking = await Booking.findOne({ _id: req.params.id, driver: req.driver._id }).populate("user", "name phone email");
+  if (!booking) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  if (!allowedFrom.includes(booking.status)) {
+    return res.status(409).json({ message: `This ride is ${booking.status.replace(/_/g, " ")}, so it cannot move to ${next.replace(/_/g, " ")}.` });
+  }
+
+  booking.status = next;
+  if (next === "ride_completed") {
+    booking.shareLocation = false;
+  }
+  await booking.save();
+
+  const copy = STATUS_MESSAGES[next];
+  await Notification.create({
+    audience: "user",
+    type: "booking_status_changed",
+    title: copy.title,
+    message: copy.text(booking),
+    booking: booking._id,
+    user: booking.user._id,
+    driver: req.driver._id
+  });
+
+  await notifyAll([
+    {
+      audience: "user",
+      event: "booking_status_changed",
+      bookingId: booking.bookingId,
+      phone: booking.customerPhone || booking.user?.phone || "",
+      email: booking.user?.email,
+      subject: `${copy.title} - ${booking.bookingId}`,
+      cta: buildTrackingCta(),
+      body: copy.email(booking)
+    }
+  ]);
+
+  res.json({ booking });
+}
+
+/** Driver confirms the fare was collected (cash in hand, or the QR payment arrived). */
+export async function collectRidePayment(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  const booking = await Booking.findOne({ _id: req.params.id, driver: req.driver._id }).populate("user", "name phone email");
+  if (!booking) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  if (!["ride_completed", "payment_settled"].includes(booking.status)) {
+    return res.status(409).json({ message: "Complete the ride before collecting payment." });
+  }
+  if (booking.paymentStatus === "paid") {
+    return res.status(409).json({ message: "This ride is already marked as paid." });
+  }
+
+  await settleBookingPayment(booking, { reference: req.body?.reference });
+  res.json({ booking });
+}
+
+/** Position of the driver's phone, so the rider can watch the cab come to them. */
+export async function updateDriverLocation(req, res) {
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return res.status(400).json({ message: "Valid lat and lng values are required." });
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  const booking = await Booking.findOne({ _id: req.params.id, driver: req.driver._id });
+  if (!booking) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  if (!["driver_assigned", "driver_reached", "ride_started"].includes(booking.status)) {
+    return res.status(409).json({ message: "This ride is not active." });
+  }
+
+  const accuracy = Number(req.body?.accuracy);
+  booking.driverLocation = { lat, lng, accuracy: Number.isFinite(accuracy) ? accuracy : null, updatedAt: new Date() };
+  await booking.save();
+
+  res.json({ driverLocation: booking.driverLocation });
+}
+
+function readPoint(input) {
+  const lat = Number(input?.lat);
+  const lng = Number(input?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const accuracy = Number(input?.accuracy);
+  return { lat, lng, accuracy: Number.isFinite(accuracy) ? accuracy : null };
+}
+
+/**
+ * Go online / offline. A driver only receives ride requests while online, and
+ * going online needs a current position so the nearest driver can be chosen.
+ */
+export async function setPresence(req, res) {
+  const online = Boolean(req.body?.online);
+
+  if (online) {
+    if (!["approved", "active"].includes(req.driver.status)) {
+      return res.status(403).json({ message: "Your account must be approved before you can go online." });
+    }
+    const point = readPoint(req.body?.location);
+    if (!point) {
+      return res.status(400).json({ message: "Allow location access so we can send you nearby rides." });
+    }
+    req.driver.location = { ...point, updatedAt: new Date() };
+  }
+
+  req.driver.isOnline = online;
+  await req.driver.save();
+
+  const { maxKm } = dispatchConfig();
+  res.json({
+    isOnline: req.driver.isOnline,
+    location: req.driver.location,
+    message: online ? `You are online. You will get ride requests within ${maxKm} km of you.` : "You are offline. You will not get new ride requests."
+  });
+}
+
+/** Heartbeat from the driver's phone while online; also keeps the rider's map pin for an active ride current. */
+export async function updatePresenceLocation(req, res) {
+  const point = readPoint(req.body);
+  if (!point) {
+    return res.status(400).json({ message: "Valid lat and lng values are required." });
+  }
+
+  const now = new Date();
+  await Driver.updateOne({ _id: req.driver._id }, { $set: { location: { ...point, updatedAt: now } } });
+  await Booking.updateMany(
+    { driver: req.driver._id, status: { $in: ["driver_assigned", "driver_reached", "ride_started"] } },
+    { $set: { driverLocation: { ...point, updatedAt: now } } }
+  );
+
+  res.json({ ok: true, isOnline: req.driver.isOnline });
 }

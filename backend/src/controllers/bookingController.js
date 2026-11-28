@@ -6,11 +6,14 @@ import { estimateRoute, buildBookingId } from "../utils/bookingMath.js";
 import {
   buildBookingTracking,
   buildCoordinatesLink,
+  buildTrackingCta,
+  describeDriverForRider,
   getAdminEmail,
   getAdminWhatsAppNumber
 } from "../utils/messaging.js";
 import { notifyAll } from "../utils/notify.js";
-import { resolvePaymentPlan } from "../utils/paymentMode.js";
+import { dispatchNewBooking } from "../utils/dispatch.js";
+import { getActiveQr, resolvePaymentPlan } from "../utils/paymentMode.js";
 
 function buildTimeStampParts(date = new Date()) {
   return {
@@ -30,8 +33,29 @@ function readCoordinates(input) {
   return { lat, lng, accuracy: Number.isFinite(accuracy) ? accuracy : null };
 }
 
+/**
+ * A ride is first only OFFERED to a driver. Until the driver accepts, the rider
+ * must not see that driver's name, number or position, so they are removed here.
+ */
+export function hidePendingDriver(booking) {
+  const plain = booking?.toObject ? booking.toObject() : booking;
+  if (!plain || plain.status !== "pending") return plain;
+  return {
+    ...plain,
+    driver: null,
+    driverName: "",
+    driverContact: "",
+    driverVehicleNumber: "",
+    driverLocation: { lat: null, lng: null, accuracy: null, updatedAt: null },
+    rejectedBy: undefined,
+    dispatch: undefined
+  };
+}
+
 function paymentLabel(booking) {
-  return booking.paymentChoice === "online" ? "Online" : "Cash to driver";
+  if (booking.paymentChoice === "online") return "Online";
+  if (booking.paymentChoice === "qr") return "QR / UPI payment";
+  return "Cash to driver";
 }
 
 /**
@@ -57,6 +81,7 @@ export async function createBooking(req, res) {
     vehicleType,
     notes = "",
     paymentMethod = "cash",
+    shareLocation = false,
     pickupLocation: rawPickupLocation
   } = req.body;
 
@@ -64,13 +89,17 @@ export async function createBooking(req, res) {
     return res.status(400).json({ message: "Pickup, destination and vehicle type are required." });
   }
 
-  const plan = resolvePaymentPlan(paymentMethod);
+  const plan = await resolvePaymentPlan(paymentMethod, { kind: "ride" });
+  if (plan.unavailable) {
+    return res.status(400).json({ message: plan.message, comingSoon: Boolean(plan.comingSoon) });
+  }
+
   const route = await estimateRoute(pickup, destination, vehicleType);
   const bookingId = await nextBookingId();
   const { bookingDate, bookingTime } = buildTimeStampParts();
   const coordinates = readCoordinates(rawPickupLocation);
 
-  const booking = await Booking.create({
+  let booking = await Booking.create({
     bookingId,
     user: req.user._id,
     customerName: req.user.name || "",
@@ -84,6 +113,7 @@ export async function createBooking(req, res) {
     bookingDate,
     bookingTime,
     notes,
+    shareLocation: Boolean(shareLocation) && Boolean(coordinates),
     pickupLocation: coordinates ? { ...coordinates, capturedAt: new Date() } : undefined,
     liveLocation: coordinates ? { ...coordinates, updatedAt: new Date() } : undefined,
     baseFare: route.baseFare,
@@ -105,22 +135,13 @@ export async function createBooking(req, res) {
     paymentMethod: plan.storedMethod,
     status: "pending",
     currency: process.env.PAYMENT_CURRENCY || "inr",
-    provider: plan.choice === "cash" ? "cash" : "razorpay"
+    provider: plan.choice === "cash" ? "cash" : plan.choice === "qr" ? "qr" : "razorpay"
   });
 
-  // Try to put a driver on the ride straight away.
-  const matchingDriver = await Driver.findOne({
-    status: { $in: ["approved", "active"] },
-    vehicleType
-  }).sort({ rating: -1, totalRides: 1 });
-
-  if (matchingDriver) {
-    booking.driver = matchingDriver._id;
-    booking.driverName = matchingDriver.name;
-    booking.driverContact = matchingDriver.mobile;
-    booking.driverVehicleNumber = matchingDriver.vehicleNumber;
-    await booking.save();
-  }
+  // Find the nearest available driver (nearest first, within the dispatch radius).
+  const offer = await dispatchNewBooking(booking._id);
+  const offered = offer?.driver || null;
+  booking = await Booking.findById(booking._id);
 
   const tracking = buildBookingTracking(booking);
   const fareLine = `Fare: Rs ${booking.totalAmount} (${paymentLabel(booking)})`;
@@ -161,7 +182,7 @@ export async function createBooking(req, res) {
         `Distance: ${booking.distanceKm} km | ETA ${booking.estimatedTimeMinutes} min\n` +
         `${fareLine}\n` +
         `Customer: ${booking.customerName || "Guest"} (${booking.customerPhone || req.user.email})\n` +
-        `Driver: ${matchingDriver ? `${matchingDriver.name} - ${matchingDriver.mobile}` : "Not assigned yet"}\n` +
+        `Dispatch: ${offered ? `offered to ${offered.name} (${offer.distanceKm != null ? `${offer.distanceKm.toFixed(1)} km from pickup` : "distance unknown"})` : "no online driver nearby yet - retrying automatically"}\n` +
         `Route map: ${tracking.routeLink}`
     },
     {
@@ -171,61 +192,35 @@ export async function createBooking(req, res) {
       phone: booking.customerPhone,
       email: req.user.email,
       subject: `Your ride is booked - ${booking.bookingId}`,
-      smsBody: `Ride ${booking.bookingId} booked: ${routeLine}. Rs ${booking.totalAmount} (${paymentLabel(booking)}).${matchingDriver ? ` Driver ${matchingDriver.name} ${matchingDriver.mobile}.` : " Driver being assigned."}`,
+      cta: buildTrackingCta(),
+      smsBody: `Ride ${booking.bookingId} booked: ${routeLine}. Rs ${booking.totalAmount} (${paymentLabel(booking)}). We are finding a driver near you.`,
       body:
-        `Your Chalo Omkareshwar ride is booked.\n` +
-        `Booking ID: ${booking.bookingId}\n` +
-        `Route: ${routeLine}\n` +
-        `${fareLine}\n` +
-        `${plan.note}\n` +
-        (matchingDriver
-          ? `Driver: ${matchingDriver.name} (${matchingDriver.mobile}), vehicle ${matchingDriver.vehicleNumber}.\n`
-          : `We are assigning a driver and will update you shortly.\n`) +
-        `Track route: ${tracking.routeLink}`
-    }
-  ];
-
-  if (matchingDriver) {
-    await Notification.create({
-      audience: "driver",
-      type: "new_booking_request",
-      title: "New Ride Request",
-      message: `Booking ${booking.bookingId} is waiting for your response.`,
-      booking: booking._id,
-      user: req.user._id,
-      driver: matchingDriver._id
-    });
-
-    messages.push({
-      audience: "driver",
-      event: "booking_assigned",
-      bookingId: booking.bookingId,
-      phone: matchingDriver.mobile,
-      email: matchingDriver.email,
-      subject: `New ride request - ${booking.bookingId}`,
-      smsBody: `New ride ${booking.bookingId}: ${routeLine}. Rs ${booking.totalAmount}. Customer ${booking.customerPhone || "-"}.${tracking.pickupPinLink ? ` Location: ${tracking.pickupPinLink}` : ""}`,
-      body:
-        `NEW RIDE REQUEST\n` +
+        `Your Chalo Omkareshwar ride is booked. We will email you again when the driver accepts.\n` +
         `Booking ID: ${booking.bookingId}\n` +
         `Pickup: ${booking.pickup}\n` +
         `Drop: ${booking.destination}\n` +
-        `${fareLine}\n` +
-        `Customer: ${booking.customerName || "Guest"} (${booking.customerPhone || "number not shared"})\n` +
-        (tracking.pickupPinLink ? `Customer location: ${tracking.pickupPinLink}\n` : "") +
+        `Vehicle: ${booking.vehicleType}\n` +
+        `Distance: ${booking.distanceKm} km | ETA ${booking.estimatedTimeMinutes} min\n` +
+        `Fare: Rs ${booking.totalAmount}\n` +
+        `Payment: ${paymentLabel(booking)}\n` +
+        `${plan.note}\n` +
+        `We are finding the nearest driver and will email you their name, number and location as soon as one accepts.\n` +
         `Route map: ${tracking.routeLink}\n` +
-        `Open your driver dashboard to accept or reject this ride.`
-    });
-  }
+        `Reply to this email if you need to change anything.`
+    }
+  ];
+
 
   await notifyAll(messages);
 
   res.status(201).json({
-    booking,
+    booking: hidePendingDriver(booking),
     payment: {
       choice: plan.choice,
       requiresCheckout: plan.requiresCheckout,
-      testMode: Boolean(plan.testMode),
-      note: plan.note
+      note: plan.note,
+      amount: booking.totalAmount,
+      qr: plan.qr || null
     }
   });
 }
@@ -245,7 +240,7 @@ export async function getMyBookings(req, res) {
     .sort({ createdAt: -1 })
     .populate("driver", "name mobile vehicleType vehicleNumber rating");
 
-  res.json({ bookings });
+  res.json({ bookings: bookings.map(hidePendingDriver) });
 }
 
 const ACTIVE_RIDE_STATUSES = ["pending", "driver_assigned", "driver_reached", "ride_started"];
@@ -270,6 +265,7 @@ export async function updateBookingLocation(req, res) {
   }
 
   booking.liveLocation = { ...coordinates, updatedAt: new Date() };
+  booking.shareLocation = true;
   await booking.save();
 
   res.json({
@@ -289,8 +285,14 @@ export async function cancelBooking(req, res) {
     return res.status(409).json({ message: "This booking is already cancelled." });
   }
 
-  if (["driver_assigned", "driver_reached", "ride_started"].includes(booking.status)) {
-    booking.cancellationFee = Math.max(20, Math.round(booking.totalAmount * 0.15));
+  if (["ride_started", "ride_completed", "payment_settled"].includes(booking.status)) {
+    return res.status(409).json({ message: "A ride that has already started cannot be cancelled. Please speak to your driver or contact support." });
+  }
+
+  if (booking.status === "driver_assigned" || booking.status === "driver_reached") {
+    const minimum = Number(process.env.CANCELLATION_FEE_MIN || 20);
+    const percent = Number(process.env.CANCELLATION_FEE_PERCENT || 15);
+    booking.cancellationFee = Math.max(minimum, Math.round((booking.totalAmount * percent) / 100));
   }
 
   booking.status = "cancelled";
@@ -362,7 +364,7 @@ export async function getBookingDetails(req, res) {
   ];
 
   res.json({
-    booking,
+    booking: hidePendingDriver(booking),
     tracking,
     statusFlow,
     maps: {
@@ -397,4 +399,133 @@ export async function getBookingFeed(req, res) {
   }));
 
   res.json({ feed });
+}
+
+/**
+ * Lets the rider start or stop sharing their position with the driver. Sharing
+ * is opt-in per ride; stopping clears the pin so the driver never sees a stale one.
+ */
+export async function setLocationSharing(req, res) {
+  const booking = await Booking.findOne({ bookingId: req.params.bookingId, user: req.user._id });
+  if (!booking) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  const share = Boolean(req.body?.share);
+  booking.shareLocation = share;
+  if (!share) {
+    booking.liveLocation = { lat: null, lng: null, accuracy: null, updatedAt: null };
+  }
+  await booking.save();
+
+  res.json({ shareLocation: booking.shareLocation });
+}
+
+/** Lets the rider switch between cash and QR payment until the ride is paid. */
+export async function setBookingPaymentMethod(req, res) {
+  const booking = await Booking.findOne({ bookingId: req.params.bookingId, user: req.user._id });
+  if (!booking) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+
+  if (booking.paymentStatus === "paid") {
+    return res.status(409).json({ message: "This booking is already paid." });
+  }
+  if (booking.status === "cancelled") {
+    return res.status(409).json({ message: "This booking is cancelled." });
+  }
+
+  const plan = await resolvePaymentPlan(req.body?.paymentMethod, { kind: "ride" });
+  if (plan.unavailable) {
+    return res.status(400).json({ message: plan.message, comingSoon: Boolean(plan.comingSoon) });
+  }
+  if (plan.requiresCheckout) {
+    return res.status(400).json({ message: "Please choose cash or the QR code." });
+  }
+
+  booking.paymentChoice = plan.choice;
+  booking.paymentMethod = plan.storedMethod;
+  if (plan.choice === "cash") {
+    booking.paymentReference = "";
+    booking.paymentReportedAt = null;
+  }
+  await booking.save();
+
+  await Payment.findOneAndUpdate(
+    { bookingId: booking.bookingId },
+    { paymentMethod: plan.storedMethod, provider: plan.choice },
+    { new: true }
+  );
+
+  res.json({ booking, payment: { choice: plan.choice, note: plan.note, amount: booking.totalAmount, qr: plan.qr || null } });
+}
+
+/**
+ * The rider types the UTR / transaction number after paying through the QR code.
+ * The admin or driver checks it against the bank/UPI app and confirms the payment.
+ */
+export async function reportBookingPayment(req, res) {
+  const reference = String(req.body?.reference || "").trim();
+  if (reference.length < 6) {
+    return res.status(400).json({ message: "Enter the transaction / UTR number from your UPI app (at least 6 characters)." });
+  }
+
+  const booking = await Booking.findOne({ bookingId: req.params.bookingId, user: req.user._id });
+  if (!booking) {
+    return res.status(404).json({ message: "Booking not found." });
+  }
+  if (booking.paymentStatus === "paid") {
+    return res.status(409).json({ message: "This booking is already paid." });
+  }
+  if (booking.status === "cancelled") {
+    return res.status(409).json({ message: "This booking is cancelled." });
+  }
+  if (booking.paymentChoice !== "qr") {
+    booking.paymentChoice = "qr";
+    booking.paymentMethod = "qr";
+  }
+
+  booking.paymentReference = reference.slice(0, 80);
+  booking.paymentReportedAt = new Date();
+  await booking.save();
+
+  await Payment.findOneAndUpdate(
+    { bookingId: booking.bookingId },
+    { paymentMethod: "qr", provider: "qr", transactionId: booking.paymentReference },
+    { new: true }
+  );
+
+  await Notification.create({
+    audience: "admin",
+    type: "payment_reported",
+    title: "QR payment reported",
+    message: `${booking.customerName || "A customer"} reported a QR payment of Rs ${booking.totalAmount} for ${booking.bookingId} (ref ${booking.paymentReference}).`,
+    booking: booking._id,
+    user: req.user._id
+  });
+
+  if (booking.driver) {
+    await Notification.create({
+      audience: "driver",
+      type: "payment_reported",
+      title: "Rider paid by QR",
+      message: `Booking ${booking.bookingId}: rider reported a QR payment (ref ${booking.paymentReference}). Check your UPI app and confirm.`,
+      booking: booking._id,
+      driver: booking.driver
+    });
+  }
+
+  await notifyAll([
+    {
+      audience: "admin",
+      event: "payment_reported",
+      bookingId: booking.bookingId,
+      phone: getAdminWhatsAppNumber(),
+      email: getAdminEmail(),
+      subject: `QR payment reported - ${booking.bookingId}`,
+      body: `Rider reported a QR payment of Rs ${booking.totalAmount} for ${booking.bookingId}. Reference: ${booking.paymentReference}. Please verify and mark it received.`
+    }
+  ]);
+
+  res.json({ booking, message: "Thanks! We will confirm your payment shortly." });
 }

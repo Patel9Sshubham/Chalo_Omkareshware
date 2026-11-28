@@ -9,7 +9,7 @@ export async function serveMedia(req, res) {
   }
 
   const media = await Media.findById(id).lean();
-  if (!media || !media.data) {
+  if (!media || !media.data || media.private) {
     return res.status(404).json({ message: "Media not found." });
   }
 

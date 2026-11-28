@@ -1,6 +1,6 @@
 import MessageLog from "../models/MessageLog.js";
 import { normalizePhoneNumber } from "./messaging.js";
-import { isEmailConfigured, sendEmail } from "./channels/email.js";
+import { getEmailProvider, isEmailConfigured, sendEmail } from "./channels/email.js";
 import { getSmsProvider, isSmsConfigured, sendSms, toSmsBody } from "./channels/sms.js";
 import { isWhatsAppConfigured, sendWhatsApp } from "./channels/whatsapp.js";
 
@@ -24,7 +24,7 @@ export function getChannelStatus() {
     enabled,
     whatsapp: { enabled: enabled.includes("whatsapp"), configured: isWhatsAppConfigured() },
     sms: { enabled: enabled.includes("sms"), configured: isSmsConfigured(), provider: getSmsProvider() || null },
-    email: { enabled: enabled.includes("email"), configured: isEmailConfigured() }
+    email: { enabled: enabled.includes("email"), configured: isEmailConfigured(), provider: getEmailProvider() }
   };
 }
 
@@ -61,6 +61,8 @@ export async function notify(message) {
     subject = "Chalo Omkareshwar update",
     body = "",
     smsBody,
+    cta,
+    replyTo,
     bookingId = ""
   } = message;
 
@@ -97,7 +99,7 @@ export async function notify(message) {
 
   if (channels.includes("email") && email) {
     attempts.push(
-      sendEmail({ to: email, subject, body }).then((result) => ({
+      sendEmail({ to: email, subject, body, cta, replyTo }).then((result) => ({
         ...result,
         channel: "email",
         to: email,

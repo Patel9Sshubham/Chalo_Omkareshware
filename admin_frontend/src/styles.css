@@ -1900,3 +1900,125 @@ select {
     width: 100%;
   }
 }
+
+
+/* --- Small-screen safety for long content (message outbox, tables, rows) --- */
+html,
+body {
+  overflow-x: clip;
+}
+
+.list-row {
+  min-width: 0;
+}
+
+.list-row > div {
+  min-width: 0;
+}
+
+.message-row {
+  flex-wrap: wrap;
+}
+
+.message-body,
+.message-subject,
+.list-row strong,
+.list-row p,
+.list-row span {
+  overflow-wrap: anywhere;
+}
+
+.message-body {
+  max-width: 100%;
+}
+
+
+/* Payment QR settings card */
+.settings-qr-preview {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+  border-radius: var(--r-md);
+  background: #fff;
+  border: 1px solid var(--border);
+  padding: 6px;
+  flex: none;
+}
+
+.settings-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.settings-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+.settings-payment-card {
+  grid-column: 1 / -1;
+}
+
+.settings-field.settings-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.test-email-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: flex-end;
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.test-email-box .settings-field {
+  flex: 1 1 260px;
+}
+
+.test-email-box p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+
+/* Driver documents and inline rejection reason */
+.doc-row {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin-top: var(--sp-2);
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.reject-row {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.reject-row input {
+  flex: 1 1 280px;
+  min-height: 38px;
+  padding: 0.4rem 0.7rem;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.list-row {
+  flex-wrap: wrap;
+}

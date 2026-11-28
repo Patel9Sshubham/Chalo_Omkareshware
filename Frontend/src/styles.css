@@ -2567,3 +2567,506 @@ button {
     padding: var(--sp-5) var(--sp-4);
   }
 }
+
+
+/* --- Layout safety: full-bleed sections use 100vw, which includes the scrollbar width.
+       Clip the overflow so no horizontal scrollbar appears. --- */
+html,
+body {
+  overflow-x: clip;
+}
+
+/* Keep the hero copy and the booking card aligned to the top so the heading is visible without scrolling. */
+.hero {
+  align-items: start;
+}
+
+
+/* ==========================================================================
+   Polish layer: motion, depth and touch comfort.
+   Everything here is additive and respects prefers-reduced-motion.
+   ========================================================================== */
+.card-media {
+  position: relative;
+}
+
+.card-media img {
+  transition: transform 600ms var(--ease);
+}
+
+.info-card:hover .card-media img,
+.feature-card:hover .card-media img {
+  transform: scale(1.07);
+}
+
+/* Soft gradient at the bottom of card photos so tags and ratings stay legible. */
+.card-media::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 38%;
+  background: linear-gradient(to top, rgba(15, 23, 42, 0.28), transparent);
+  pointer-events: none;
+}
+
+.primary-button {
+  background-image: linear-gradient(135deg, var(--brand) 0%, #f97316 100%);
+  box-shadow: 0 6px 16px rgba(234, 88, 12, 0.28);
+}
+
+.primary-button:hover:not(:disabled) {
+  box-shadow: 0 10px 22px rgba(234, 88, 12, 0.36);
+}
+
+.info-card h3 {
+  transition: color 160ms var(--ease);
+}
+
+.info-card:hover h3 {
+  color: var(--brand-strong);
+}
+
+.gallery-item {
+  overflow: hidden;
+}
+
+.gallery-item img {
+  transition: transform 500ms var(--ease);
+}
+
+.gallery-item:hover img {
+  transform: scale(1.05);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.card-grid > *,
+.feature-grid > *,
+.testimonial-grid > *,
+.pill-grid > * {
+  animation: rise-in 520ms var(--ease) both;
+}
+
+.card-grid > *:nth-child(2),
+.feature-grid > *:nth-child(2) { animation-delay: 60ms; }
+.card-grid > *:nth-child(3),
+.feature-grid > *:nth-child(3) { animation-delay: 120ms; }
+.card-grid > *:nth-child(4),
+.feature-grid > *:nth-child(4) { animation-delay: 180ms; }
+.card-grid > *:nth-child(n + 5),
+.feature-grid > *:nth-child(n + 5) { animation-delay: 220ms; }
+
+/* Touch comfort: 44px minimum targets on phones, and 16px inputs so iOS does not zoom on focus. */
+@media (max-width: 720px) {
+  .primary-button,
+  .ghost-button,
+  .dashboard-form input,
+  .dashboard-form select,
+  .detail-card input,
+  .detail-card select,
+  .detail-card textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .detail-cover {
+    aspect-ratio: 16 / 10;
+    border-radius: var(--r-xl);
+  }
+
+  .card-grid,
+  .feature-grid,
+  .testimonial-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* Driver dashboard summary: three stat tiles instead of run-together text. */
+.dashboard-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+  min-width: min(100%, 420px);
+}
+
+.dashboard-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.dashboard-summary strong {
+  font-size: 1.35rem;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.dashboard-summary span {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .dashboard-summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* Labelled form fields (driver application and other long forms). */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field > span {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-2);
+}
+
+.form-section-title {
+  grid-column: 1 / -1;
+  margin-top: var(--sp-3);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brand-strong);
+}
+
+.form-section-title:first-child {
+  margin-top: 0;
+}
+
+.driver-form .primary-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-width: 220px;
+}
+
+@media (max-width: 560px) {
+  .driver-form {
+    grid-template-columns: 1fr;
+  }
+
+  .driver-form .primary-button {
+    justify-self: stretch;
+  }
+}
+
+
+/* ==========================================================================
+   Payments: QR panel, coming-soon option, confirm row, live map, share card
+   ========================================================================== */
+.payment-option.disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+  background: var(--surface-2);
+}
+
+.payment-option.disabled .payment-option-label {
+  color: var(--muted);
+}
+
+.payment-option-flag.soon {
+  margin-left: var(--sp-2);
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--r-pill);
+  font-style: normal;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  background: var(--accent-100);
+}
+
+.qr-panel {
+  display: grid;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-xl);
+  border: 1px solid var(--brand-200);
+  background: linear-gradient(180deg, var(--brand-50), var(--surface));
+  box-shadow: var(--sh-2);
+}
+
+.qr-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qr-panel-head strong {
+  font-size: 1.15rem;
+}
+
+.qr-panel-head span {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.qr-panel-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  align-items: flex-start;
+}
+
+.qr-panel-image {
+  width: min(240px, 100%);
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: var(--r-lg);
+  background: #fff;
+  border: 1px solid var(--border);
+  padding: var(--sp-2);
+}
+
+.qr-panel-missing {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.qr-panel-details {
+  flex: 1 1 220px;
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.qr-panel-details p {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qr-panel-details p > span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.qr-panel-details strong {
+  overflow-wrap: anywhere;
+}
+
+.qr-panel-note {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 0.86rem;
+  color: var(--text-2);
+}
+
+.qr-panel-upi {
+  justify-self: start;
+}
+
+.qr-panel-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: flex-end;
+}
+
+.qr-panel-confirm .field {
+  flex: 1 1 240px;
+}
+
+.confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: center;
+  margin-top: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-lg);
+  background: var(--danger-50);
+  border: 1px solid #fecaca;
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+
+.confirm-row > span {
+  flex: 1 1 260px;
+}
+
+.live-map {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+.live-map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.live-map-head span {
+  font-size: 0.8rem;
+  color: var(--success);
+  font-weight: 600;
+}
+
+.live-map iframe {
+  width: 100%;
+  height: 280px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface-3);
+}
+
+.share-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.share-card.on {
+  background: var(--success-50);
+  border-color: #bbf7d0;
+}
+
+.share-card.inline {
+  margin: var(--sp-4) 0 0;
+}
+
+.share-card p {
+  margin: 2px 0 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.share-card > div {
+  flex: 1 1 260px;
+}
+
+
+/* ==========================================================================
+   Policy pages, contact form and the shared footer
+   ========================================================================== */
+.legal-page {
+  max-width: 860px;
+  margin-inline: auto;
+}
+
+.legal-doc {
+  padding: var(--sp-6) 0 var(--sp-7);
+}
+
+.legal-doc header h1 {
+  margin: var(--sp-2) 0 var(--sp-3);
+  font-size: clamp(1.8rem, 4vw, 2.5rem);
+}
+
+.legal-updated {
+  margin: 0 0 var(--sp-3);
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.legal-doc section {
+  margin-top: var(--sp-5);
+}
+
+.legal-doc h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: 1.15rem;
+}
+
+.legal-doc ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: var(--sp-2);
+  color: var(--text-2);
+  line-height: 1.65;
+}
+
+.legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+
+.legal-links a {
+  color: var(--brand-strong);
+  font-weight: 600;
+}
+
+.footer-fine {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.site-footer {
+  margin-top: var(--sp-7);
+}
+
+.driver-form .form-wide,
+.form-wide {
+  grid-column: 1 / -1;
+}
+
+.driver-form textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--r-md);
+  padding: 0.68rem 0.85rem;
+  font-size: 0.94rem;
+  resize: vertical;
+}

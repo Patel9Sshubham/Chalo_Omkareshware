@@ -16,8 +16,11 @@ const tableBookingSchema = new mongoose.Schema(
     notes: { type: String, default: "" },
     perGuestAmount: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
-    paymentChoice: { type: String, enum: ["cash", "online"], default: "cash" },
-    paymentMethod: { type: String, enum: ["cash", "razorpay"], default: "cash" },
+    paymentChoice: { type: String, enum: ["cash", "qr", "online"], default: "cash" },
+    paymentMethod: { type: String, enum: ["cash", "qr", "razorpay"], default: "cash" },
+    paymentReference: { type: String, default: "" },
+    paymentReportedAt: { type: Date, default: null },
+    paidAt: { type: Date, default: null },
     paymentStatus: { type: String, enum: ["pending", "paid", "failed", "refunded"], default: "pending" },
     status: {
       type: String,

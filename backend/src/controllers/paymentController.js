@@ -3,33 +3,52 @@ import Razorpay from "razorpay";
 import Booking from "../models/Booking.js";
 import Payment from "../models/Payment.js";
 import Notification from "../models/Notification.js";
-import { arePaymentsEnabled, hasRazorpayCredentials, isOnlineCheckoutLive } from "../utils/paymentMode.js";
+import {
+  arePaymentsEnabled,
+  getActiveQr,
+  hasRazorpayCredentials,
+  isOnlineCheckoutLive
+} from "../utils/paymentMode.js";
 
 /** Tells the frontend which payment options it should offer right now. */
 export async function getPaymentConfig(_req, res) {
   const live = isOnlineCheckoutLive();
+  const qr = await getActiveQr();
+
+  const options = [
+    {
+      value: "cash",
+      label: "Pay cash",
+      description: "Pay the driver in cash after the ride, or pay at the restaurant.",
+      available: true
+    }
+  ];
+
+  if (qr) {
+    options.push({
+      value: "qr",
+      label: "Scan QR code",
+      description: "Scan our QR code and pay with any UPI app.",
+      available: true
+    });
+  }
+
+  options.push({
+    value: "online",
+    label: "Pay online",
+    description: live
+      ? "Pay securely with UPI, card or net banking."
+      : "UPI, cards and net banking through our payment gateway.",
+    available: live,
+    comingSoon: !live
+  });
 
   res.json({
     onlineCheckoutLive: live,
     paymentsEnabled: arePaymentsEnabled(),
     gatewayConfigured: hasRazorpayCredentials(),
-    options: [
-      {
-        value: "cash",
-        label: "Pay cash to the driver",
-        description: "Hand the fare to the driver when your ride is completed.",
-        available: true
-      },
-      {
-        value: "online",
-        label: live ? "Pay online now" : "Pay online (test mode)",
-        description: live
-          ? "Pay securely with UPI, card or net banking through Razorpay."
-          : "Online payment is not switched on yet. Your booking is placed and the amount stays payable.",
-        available: true,
-        testMode: !live
-      }
-    ]
+    qr,
+    options
   });
 }
 

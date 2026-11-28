@@ -73,7 +73,11 @@ export async function createTableBooking(req, res) {
     return res.status(404).json({ message: "Restaurant not found." });
   }
 
-  const plan = resolvePaymentPlan(paymentMethod);
+  const plan = await resolvePaymentPlan(paymentMethod, { kind: "table" });
+  if (plan.unavailable) {
+    return res.status(400).json({ message: plan.message, comingSoon: Boolean(plan.comingSoon) });
+  }
+
   const perGuestAmount = Number(listing.price) || 0;
   const totalAmount = perGuestAmount * guestCount;
   const bookingId = await nextTableBookingId();
@@ -94,7 +98,7 @@ export async function createTableBooking(req, res) {
     perGuestAmount,
     totalAmount,
     paymentChoice: plan.choice,
-    paymentMethod: plan.choice === "cash" ? "cash" : "razorpay",
+    paymentMethod: plan.storedMethod,
     paymentStatus: plan.paymentStatus,
     status: "pending"
   });
@@ -102,8 +106,8 @@ export async function createTableBooking(req, res) {
   const paymentLine =
     plan.choice === "cash"
       ? "Payment: cash at the restaurant"
-      : plan.testMode
-        ? "Payment: online (test mode - payable at the restaurant for now)"
+      : plan.choice === "qr"
+        ? "Payment: QR / UPI (rider will report the transaction number)"
         : "Payment: online";
 
   const summary =
@@ -182,8 +186,9 @@ export async function createTableBooking(req, res) {
     payment: {
       choice: plan.choice,
       requiresCheckout: plan.requiresCheckout,
-      testMode: Boolean(plan.testMode),
-      note: plan.note
+      note: plan.note,
+      amount: booking.totalAmount,
+      qr: plan.qr || null
     }
   });
 }
@@ -242,4 +247,51 @@ export async function cancelTableBooking(req, res) {
   ]);
 
   res.json({ booking });
+}
+
+/** The guest types the UTR / transaction number after paying through the QR code. */
+export async function reportTablePayment(req, res) {
+  const reference = String(req.body?.reference || "").trim();
+  if (reference.length < 6) {
+    return res.status(400).json({ message: "Enter the transaction / UTR number from your UPI app (at least 6 characters)." });
+  }
+
+  const booking = await TableBooking.findOne({ bookingId: req.params.bookingId, user: req.user._id });
+  if (!booking) {
+    return res.status(404).json({ message: "Table booking not found." });
+  }
+  if (booking.paymentStatus === "paid") {
+    return res.status(409).json({ message: "This booking is already paid." });
+  }
+  if (booking.status === "cancelled") {
+    return res.status(409).json({ message: "This booking is cancelled." });
+  }
+
+  booking.paymentChoice = "qr";
+  booking.paymentMethod = "qr";
+  booking.paymentReference = reference.slice(0, 80);
+  booking.paymentReportedAt = new Date();
+  await booking.save();
+
+  await Notification.create({
+    audience: "admin",
+    type: "payment_reported",
+    title: "QR payment reported",
+    message: `${booking.guestName} reported a QR payment of Rs ${booking.totalAmount} for ${booking.bookingId} (ref ${booking.paymentReference}).`,
+    user: req.user._id
+  });
+
+  await notifyAll([
+    {
+      audience: "admin",
+      event: "payment_reported",
+      bookingId: booking.bookingId,
+      phone: getAdminWhatsAppNumber(),
+      email: getAdminEmail(),
+      subject: `QR payment reported - ${booking.bookingId}`,
+      body: `Guest reported a QR payment of Rs ${booking.totalAmount} for table booking ${booking.bookingId} at ${booking.restaurantName}. Reference: ${booking.paymentReference}.`
+    }
+  ]);
+
+  res.json({ booking, message: "Thanks! We will confirm your payment shortly." });
 }
