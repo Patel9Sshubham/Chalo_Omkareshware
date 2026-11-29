@@ -47,7 +47,8 @@ function formatDistance(km) {
 }
 
 export default function NearbyExplorer() {
-  const [center, setCenter] = useState(HOME);
+  const [center, setCenter] = useState(null);
+  const [askLocation, setAskLocation] = useState(false);
   const [data, setData] = useState(null);
   const [tab, setTab] = useState("places");
   const [loading, setLoading] = useState(true);
@@ -56,7 +57,40 @@ export default function NearbyExplorer() {
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState("");
 
+  // On open: if location is already allowed, use it straight away; if it was blocked, fall back to Omkareshwar;
+  // otherwise ask first with our own popup (the browser prompt only appears after the visitor agrees).
   useEffect(() => {
+    let cancelled = false;
+    const fallback = (message) => {
+      if (cancelled) return;
+      if (message) setLocationMessage(message);
+      setCenter(HOME);
+    };
+    if (!navigator.geolocation) {
+      fallback("Your browser cannot share its location, so we are showing Omkareshwar. Search for any other place above.");
+      return;
+    }
+    if (!navigator.permissions?.query) {
+      setAskLocation(true);
+      return;
+    }
+    navigator.permissions
+      .query({ name: "geolocation" })
+      .then((status) => {
+        if (cancelled) return;
+        if (status.state === "granted") requestPosition();
+        else if (status.state === "denied") fallback("Location is blocked for this site, so we are showing Omkareshwar. Allow it in your browser settings, or search for a place.");
+        else setAskLocation(true);
+      })
+      .catch(() => !cancelled && setAskLocation(true));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!center) return undefined;
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -84,12 +118,14 @@ export default function NearbyExplorer() {
     return () => {
       cancelled = true;
     };
-  }, [center.lat, center.lng]);
+  }, [center?.lat, center?.lng]);
 
-  const useMyLocation = () => {
+  function requestPosition() {
     setLocationMessage("");
+    setAskLocation(false);
     if (!navigator.geolocation) {
       setLocationMessage("Your browser cannot share its location. Search for a place instead.");
+      setCenter((current) => current || HOME);
       return;
     }
     setLocating(true);
@@ -100,10 +136,17 @@ export default function NearbyExplorer() {
       },
       () => {
         setLocating(false);
-        setLocationMessage("Location is turned off for this site. Allow it in your browser, or search for a place instead.");
+        setLocationMessage("We could not get your location, so we are showing Omkareshwar. Allow location in your browser, or search for a place.");
+        setCenter((current) => current || HOME);
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
     );
+  }
+  const useMyLocation = requestPosition;
+
+  const skipLocation = () => {
+    setAskLocation(false);
+    setCenter((current) => current || HOME);
   };
 
   const list = data?.[tab] || [];
@@ -111,13 +154,35 @@ export default function NearbyExplorer() {
   const emptyText = { places: "No places to visit found here.", hotels: "No hotels found here.", restaurants: "No restaurants found here." }[tab];
 
   return (
-    <section className="explorer" aria-label="Explore around you">
+    <section className="explorer" aria-label="Around Me">
+      {askLocation ? (
+        <div className="location-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="loc-modal-title">
+          <div className="location-modal">
+            <h3 id="loc-modal-title">Allow location access?</h3>
+            <p>Chalo Omkareshwar would like to use your current location to show the temples, hotels and restaurants closest to you. Your location is only used to find places and is never shared.</p>
+            <div className="explorer-actions">
+              <button type="button" className="primary-button" onClick={requestPosition}>
+                Allow location
+              </button>
+              <button type="button" className="ghost-button" onClick={skipLocation}>
+                Not now, I will search
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div className="explorer-head">
         <div>
-          <span className="eyebrow">Explore nearby</span>
-          <h2>Where to visit, stay and eat</h2>
+          <span className="eyebrow">Around Me</span>
+          <h1>Places to visit, stay and eat near you</h1>
           <p>
-            Showing around <b>{center.label}</b>. Search a place or use your current location.
+            {center ? (
+              <>
+                Showing around <b>{center.label}</b>. Search any other place or use your current location.
+              </>
+            ) : (
+              "Finding your location..."
+            )}
           </p>
         </div>
         <div className="explorer-search">
@@ -125,7 +190,7 @@ export default function NearbyExplorer() {
             label="Search a place"
             placeholder="e.g. Omkareshwar, Mamleshwar, Indore"
             value={null}
-            near={center}
+            near={center || HOME}
             onChange={() => {}}
             onSelect={(place) => setCenter({ lat: place.lat, lng: place.lng, label: place.label })}
           />
@@ -147,9 +212,9 @@ export default function NearbyExplorer() {
       </div>
 
       {error ? <p className="status-line error">{error}</p> : null}
-      {loading ? <p className="helper-text">Finding the best around {center.label}...</p> : null}
+      {loading && center ? <p className="helper-text">Finding the best around {center.label}...</p> : null}
 
-      {!loading && !error ? (
+      {center && !loading && !error ? (
         <>
           {mapLoading ? <p className="helper-text">Adding more places from the map...</p> : null}
           {!mapLoading && data && data.mapDataAvailable === false ? (

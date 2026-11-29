@@ -87,6 +87,7 @@ const navGroups = [
       { label: "Temples", href: "/temples" },
       { label: "Restaurants", href: "/restaurants" },
       { label: "Parikrama", href: "/parikrama" },
+      { label: "Around Me", href: "/around-me" },
       { label: "Travel Guide", href: "/travel-guide" },
       { label: "Blog", href: "/blog" }
     ]
@@ -294,7 +295,7 @@ function NavDropdown({ label, items }) {
   );
 }
 
-function ResponsiveNavMenu({ navGroups, openGroup, setOpenGroup, onNavigate, mobile = false, menuOpen = true }) {
+function ResponsiveNavMenu({ navGroups, openGroup, setOpenGroup, onNavigate, mobile = false, menuOpen = true, hideRide = false }) {
   const closeTimerRef = useRef(null);
 
   useEffect(() => {
@@ -330,9 +331,9 @@ function ResponsiveNavMenu({ navGroups, openGroup, setOpenGroup, onNavigate, mob
       <Link to="/" onClick={onNavigate}>
         Home
       </Link>
-      <Link to="/ride" onClick={onNavigate}>
+      {hideRide ? null : <Link to="/ride" onClick={onNavigate}>
         Book Ride
-      </Link>
+      </Link>}
       {navGroups.map((group) => {
         const isOpen = openGroup === group.label;
         return (
@@ -399,7 +400,7 @@ function WebsiteShell({ children }) {
   const canGoBack = typeof window !== "undefined" && window.history.length > 1;
   const pageTitleMap = {
     "/": "Home",
-    "/dashboard": "Dashboard",
+    "/account": "My Account",
     "/profile": "Profile",
     "/my-bookings": "My Bookings",
     "/payments": "Payments",
@@ -421,6 +422,7 @@ function WebsiteShell({ children }) {
     "/temples": "Temples",
     "/restaurants": "Restaurants",
     "/parikrama": "Parikrama",
+    "/around-me": "Around Me",
     "/travel-guide": "Travel Guide",
     "/blog": "Blog"
   };
@@ -464,6 +466,19 @@ function WebsiteShell({ children }) {
     setMobileMenuOpen(false);
   };
 
+  // A driver account and a traveller account are separate logins. Only the menu of the one being used is
+  // shown; if both happen to be signed in, the page decides (driver pages -> driver menu, everything else -> traveller menu).
+  const onDriverArea = location.pathname.startsWith("/driver/") && location.pathname !== "/driver/login";
+  const mode = driver && user ? (onDriverArea ? "driver" : "user") : driver ? "driver" : user ? "user" : "guest";
+  const showDriver = mode === "driver";
+  const showUser = mode === "user";
+  const visibleNavGroups =
+    mode === "driver"
+      ? navGroups.filter((group) => group.label === "Explore")
+      : mode === "user"
+        ? navGroups.map((group) => (group.label === "Drivers" ? { ...group, items: group.items.filter((item) => item.label === "Become Driver") } : group))
+        : navGroups.filter((group) => group.label !== "Bookings");
+
   return (
     <div>
       <header className="topbar" ref={navWrapRef}>
@@ -479,10 +494,10 @@ function WebsiteShell({ children }) {
           <span />
         </button>
         <nav className="nav desktop-nav">
-          <ResponsiveNavMenu navGroups={navGroups} openGroup={openGroup} setOpenGroup={setOpenGroup} onNavigate={closeMenus} />
+          <ResponsiveNavMenu hideRide={showDriver} navGroups={visibleNavGroups} openGroup={openGroup} setOpenGroup={setOpenGroup} onNavigate={closeMenus} />
         </nav>
         <div className="header-actions">
-          {driver ? (
+          {showDriver ? (
             <>
               <Link className="ghost-button" to="/driver/dashboard">
                 Driver Dashboard
@@ -492,16 +507,16 @@ function WebsiteShell({ children }) {
               </button>
             </>
           ) : null}
-          {user ? (
+          {showUser ? (
             <>
-              <Link className="ghost-button" to="/dashboard">
-                Dashboard
+              <Link className="ghost-button" to="/account">
+                My Account
               </Link>
               <button className="primary-button" onClick={logout}>
                 Logout
               </button>
             </>
-          ) : (
+          ) : showDriver ? null : (
             <>
               <Link className="ghost-button" to="/login">
                 Login
@@ -514,7 +529,8 @@ function WebsiteShell({ children }) {
         </div>
         <div className={`mobile-drawer ${mobileMenuOpen ? "open" : ""}`}>
           <ResponsiveNavMenu
-            navGroups={navGroups}
+            hideRide={showDriver}
+            navGroups={visibleNavGroups}
             openGroup={openGroup}
             setOpenGroup={setOpenGroup}
             onNavigate={closeMenus}
@@ -522,7 +538,7 @@ function WebsiteShell({ children }) {
             menuOpen={mobileMenuOpen}
           />
           <div className="mobile-action-stack">
-            {driver ? (
+            {showDriver ? (
               <>
                 <Link className="ghost-button" to="/driver/dashboard" onClick={closeMenus}>
                   Driver Dashboard
@@ -532,16 +548,16 @@ function WebsiteShell({ children }) {
                 </button>
               </>
             ) : null}
-            {user ? (
+            {showUser ? (
               <>
-                <Link className="ghost-button" to="/dashboard" onClick={closeMenus}>
-                  Dashboard
+                <Link className="ghost-button" to="/account" onClick={closeMenus}>
+                  My Account
                 </Link>
                 <button className="primary-button" onClick={logout}>
                   Logout
                 </button>
               </>
-            ) : (
+            ) : showDriver ? null : (
               <>
                 <Link className="ghost-button" to="/login" onClick={closeMenus}>
                   Login
@@ -686,6 +702,9 @@ function Hero({ featured }) {
           </Link>
           <Link className="ghost-button" to="/parikrama">
             Start Parikrama
+          </Link>
+          <Link className="ghost-button" to="/around-me">
+            Around Me
           </Link>
           <Link className="ghost-button" to="/driver-apply">
             Become Driver
@@ -1437,6 +1456,20 @@ function TempleDetailRoute() {
   return <ListingDetailPage typeLabel="Temple" />;
 }
 
+function AroundMePage() {
+  useSeo(
+    "Around Me | Places to Visit, Stay and Eat Near You",
+    "Find temples, hotels and restaurants near your current location in Omkareshwar, or search any other place."
+  );
+  return (
+    <WebsiteShell>
+      <main className="page dashboard">
+        <NearbyExplorer />
+      </main>
+    </WebsiteShell>
+  );
+}
+
 function ParikramaPage() {
   const { user } = useAuth();
   const [tracking, setTracking] = useState(false);
@@ -1923,7 +1956,7 @@ function AuthPage({ mode }) {
   const isLogin = mode === "login";
 
   if (auth.user) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/" replace />;
   }
 
   const onSubmit = async (event) => {
@@ -1936,7 +1969,7 @@ function AuthPage({ mode }) {
       } else {
         await auth.register(form);
       }
-      navigate("/dashboard");
+      navigate("/");
     } catch (err) {
       setError(err.response?.data?.message || "Something went wrong.");
     } finally {
@@ -1950,7 +1983,7 @@ function AuthPage({ mode }) {
         <form className="auth-card" onSubmit={onSubmit}>
           <span className="pill">{isLogin ? "Welcome back" : "Create account"}</span>
           <h1>{isLogin ? "Login to continue" : "Register to get started"}</h1>
-          <p>{isLogin ? "Access bookings, favorites and dashboard." : "Create your traveler profile in one step."}</p>
+          <p>{isLogin ? "Access your rides, bookings and account." : "Create your traveler profile in one step."}</p>
           {!isLogin ? (
             <input placeholder="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           ) : null}
@@ -2116,11 +2149,9 @@ function DashboardPage() {
   return (
     <WebsiteShell>
       <main className="page dashboard">
-        <NearbyExplorer />
-
         <section className="dashboard-hero">
           <div className="dashboard-hero-copy">
-            <span className="pill">User Dashboard</span>
+            <span className="pill">My Account</span>
             <h1>Welcome back, {auth.user.name}</h1>
             <p>Book a ride, track it live, and keep an eye on every reservation from one place.</p>
             <div className="dashboard-quick-links">
@@ -2695,7 +2726,7 @@ function ListingDetailPage({ typeLabel }) {
                 <button className="ghost-button" type="button" onClick={goDirections}>
                   Get Directions
                 </button>
-                <button className="ghost-button" type="button" onClick={() => navigate("/dashboard")}>
+                <button className="ghost-button" type="button" onClick={() => navigate("/ride")}>
                   Book Ride
                 </button>
               </div>
@@ -3973,6 +4004,20 @@ function DriverDashboardPage() {
     sharing && liveRides.length > 0
   );
 
+  const [tab, setTab] = useState("dashboard");
+  const [rideTab, setRideTab] = useState("upcoming");
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [support, setSupport] = useState({ message: "", sending: false, note: "" });
+  const [supportPhone, setSupportPhone] = useState("");
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    api
+      .get("/site")
+      .then(({ data }) => setSupportPhone(String(data?.supportPhone || "")))
+      .catch(() => {});
+  }, []);
+
   if (!driver) {
     return <Navigate to="/driver/login" replace />;
   }
@@ -4069,186 +4114,394 @@ function DriverDashboardPage() {
     }
   };
 
-  return (
-    <WebsiteShell>
-      <main className="page">
-        <section className="section">
-          <div className="dashboard-hero">
-            <div>
-              <span className="pill">Driver Dashboard</span>
-              <h1>{driver.name}</h1>
-              <p>
-                {driver.vehicleType} | {driver.vehicleNumber} | {driver.mobile}
-              </p>
-            </div>
-            <div className="dashboard-summary">
-              <div>
-                <strong>{stats.activeRequests ?? 0}</strong>
-                <span>Active Requests</span>
-              </div>
-              <div>
-                <strong>Rs {money(stats.totalEarnings)}</strong>
-                <span>Total Earnings (after commission)</span>
-              </div>
-              <div>
-                <strong>{stats.completedRides ?? 0}</strong>
-                <span>Completed</span>
-              </div>
-            </div>
-          </div>
+  const FINISHED = ["ride_completed", "payment_settled", "cancelled"];
+  const requests = bookings.filter((item) => item.status === "pending");
+  const inProgress = bookings.filter((item) => ["driver_assigned", "driver_reached", "ride_started"].includes(item.status));
+  const upcomingRides = bookings.filter((item) => !FINISHED.includes(item.status));
+  const pastRides = bookings.filter((item) => FINISHED.includes(item.status));
+  const paidRides = bookings.filter((item) => item.paymentStatus === "paid");
+  const initials = String(driver.name || "D").trim().slice(0, 1).toUpperCase();
+  const whatsappNumber = supportPhone.replace(/\D/g, "");
 
-          <div className="hero-actions" style={{ marginBottom: "1rem" }}>
-            <button className="ghost-button" type="button" onClick={loadDashboard} disabled={loading}>
-              {loading ? "Refreshing..." : "Refresh Dashboard"}
-            </button>
-            <button className="primary-button" type="button" onClick={logout}>
-              Logout Driver
-            </button>
-          </div>
+  const sendSupport = async (event) => {
+    event.preventDefault();
+    if (!support.message.trim()) return;
+    try {
+      setSupport((current) => ({ ...current, sending: true, note: "" }));
+      await api.post("/contact", {
+        name: `${driver.name} (driver)`,
+        email: driver.email || dashboard?.driver?.email || "",
+        phone: driver.mobile,
+        message: support.message
+      });
+      setSupport({ message: "", sending: false, note: "Message sent. Our team will reply by email." });
+    } catch (error) {
+      setSupport((current) => ({ ...current, sending: false, note: error.response?.data?.message || "Could not send your message. Please try again." }));
+    }
+  };
 
-          <div className={`share-card ${isOnline ? "on" : ""}`}>
-            <div>
-              <strong>{isOnline ? "You are online" : "You are offline"}</strong>
-              <p>
-                {isOnline
-                  ? "You will get ride requests that are close to you. Keep this page open so your location stays current."
-                  : "Go online to start receiving ride requests near you. Your browser will ask for location permission."}
-              </p>
-            </div>
-            <button className={isOnline ? "ghost-button" : "primary-button"} type="button" onClick={togglePresence}>
-              {isOnline ? "Go offline" : "Go online"}
-            </button>
+  const renderBookingCard = (booking) => {
+    const busy = actionId === booking._id;
+    const unpaid = booking.paymentStatus !== "paid";
+    return (
+      <article className="booking-card" key={booking._id}>
+        <div className="booking-card-head">
+          <div>
+            <strong>{booking.bookingId}</strong>
+            <p>
+              {booking.pickup} -&gt; {booking.destination}
+            </p>
           </div>
-
-          {liveRides.length ? (
-            <div className={`share-card ${sharing ? "on" : ""}`}>
-              <div>
-                <strong>{sharing ? "Sharing your live location with the rider" : "Live location is off"}</strong>
-                <p>
-                  {sharing
-                    ? "Keep this page open while you drive. The rider sees your position on their tracking map."
-                    : "Turn it on so the rider can watch you arrive. Your browser will ask for location permission."}
-                </p>
-              </div>
-              <button className={sharing ? "ghost-button" : "primary-button"} type="button" onClick={toggleSharing}>
-                {sharing ? "Stop sharing" : "Share my live location"}
+          <span className="badge">{statusText(booking.status)}</span>
+        </div>
+        <p>
+          Passenger: {booking.user?.name || "-"} |{" "}
+          {booking.user?.phone ? <a href={`tel:${booking.user.phone}`}>{booking.user.phone}</a> : booking.user?.email || "-"}
+        </p>
+        <p>
+          Vehicle: {booking.vehicleType} | Payment: {paymentChoiceLabel(booking.paymentChoice)} ({booking.paymentStatus})
+        </p>
+        <PayoutBox payout={booking.payout} />
+        {booking.paymentChoice === "qr" && unpaid && booking.paymentReference ? (
+          <p className="helper-text">
+            Rider reported a QR payment, reference <strong>{booking.paymentReference}</strong>. Check your UPI app, then confirm below.
+          </p>
+        ) : null}
+        {booking.paymentChoice === "cash" && unpaid && ["ride_started", "ride_completed"].includes(booking.status) ? (
+          <p className="helper-text">Collect Rs {booking.totalAmount} in cash from the passenger.</p>
+        ) : null}
+        <p>
+          {booking.bookingDate} {booking.bookingTime}
+        </p>
+        <div className="map-links">
+          <a href={buildMapsQuery(booking.pickup)} target="_blank" rel="noreferrer">
+            Pickup map
+          </a>
+          <a href={buildMapsQuery(`${booking.pickup} to ${booking.destination}`)} target="_blank" rel="noreferrer">
+            Route map
+          </a>
+          {["pending", "driver_assigned", "driver_reached", "ride_started"].includes(booking.status) ? (
+            <button className="link-button" type="button" onClick={() => showPassengerLocation(booking._id)}>
+              Passenger live location
+            </button>
+          ) : null}
+        </div>
+        {passengerMap?.id === booking._id ? (
+          <LiveMap lat={passengerMap.lat} lng={passengerMap.lng} title="Passenger location" updatedAt={passengerMap.updatedAt} href={passengerMap.href} />
+        ) : null}
+        <div className="hero-actions">
+          {booking.status === "pending" ? (
+            <>
+              <button className="primary-button" type="button" onClick={() => respond(booking._id, "accept")} disabled={busy}>
+                Accept
+              </button>
+              <button className="ghost-button" type="button" onClick={() => respond(booking._id, "reject")} disabled={busy}>
+                Reject
+              </button>
+            </>
+          ) : null}
+          {booking.status === "driver_assigned" ? (
+            <>
+              <button className="primary-button" type="button" onClick={() => moveRide(booking._id, "driver_reached", "Marked as arrived at pickup.")} disabled={busy}>
+                I have reached pickup
+              </button>
+              <button className="ghost-button" type="button" onClick={() => respond(booking._id, "reject")} disabled={busy}>
+                Reject
+              </button>
+            </>
+          ) : null}
+          {["driver_assigned", "driver_reached"].includes(booking.status) ? (
+            <div className="pin-entry">
+              <input
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="Rider's 4-digit PIN"
+                aria-label="Rider's 4-digit PIN"
+                value={pins[booking._id] || ""}
+                onChange={(e) => setPins({ ...pins, [booking._id]: e.target.value.replace(/\D/g, "").slice(0, 4) })}
+              />
+              <button className="primary-button" type="button" onClick={() => startWithPin(booking)} disabled={busy || (pins[booking._id] || "").length !== 4}>
+                Verify PIN and start ride
               </button>
             </div>
           ) : null}
+          {booking.status === "ride_started" ? (
+            <button className="primary-button" type="button" onClick={() => moveRide(booking._id, "ride_completed", "Ride completed. Collect the payment next.")} disabled={busy}>
+              Complete ride
+            </button>
+          ) : null}
+          {["ride_completed", "payment_settled"].includes(booking.status) && unpaid ? (
+            <button className="primary-button" type="button" onClick={() => collectPayment(booking._id)} disabled={busy}>
+              {booking.paymentChoice === "qr" ? "QR payment received" : `Cash Rs ${booking.totalAmount} collected`}
+            </button>
+          ) : null}
+        </div>
+      </article>
+    );
+  };
 
-          <DriverProfilePanel
-            profile={dashboard?.driver}
-            onSaved={(updated) => {
-              setDriver((current) => ({ ...current, ...updated }));
-              loadDashboard();
-            }}
-          />
+  const renderRequest = (booking) => {
+    const busy = actionId === booking._id;
+    return (
+      <article className="drv-request" key={booking._id}>
+        <div className="drv-request-top">
+          <span className="drv-avatar">{String(booking.user?.name || "?").trim().slice(0, 1).toUpperCase()}</span>
+          <div>
+            <strong>{booking.user?.name || "Passenger"}</strong>
+            <span className="drv-fare">Rs {money(booking.totalAmount)} estimated</span>
+          </div>
+        </div>
+        <ul className="drv-route">
+          <li className="from">{booking.pickup}</li>
+          <li className="to">{booking.destination}</li>
+        </ul>
+        <div className="drv-request-actions">
+          <button className="drv-reject" type="button" onClick={() => respond(booking._id, "reject")} disabled={busy}>
+            Reject
+          </button>
+          <button className="drv-accept" type="button" onClick={() => respond(booking._id, "accept")} disabled={busy}>
+            Accept
+          </button>
+        </div>
+      </article>
+    );
+  };
+
+  const TABS = [
+    { key: "dashboard", label: "Dashboard" },
+    { key: "wallet", label: "Wallet" },
+    { key: "rides", label: "My Rides" },
+    { key: "profile", label: "Profile" }
+  ];
+  const visibleRides = rideTab === "upcoming" ? upcomingRides : pastRides;
+
+  return (
+    <WebsiteShell>
+      <main className="page drv-page">
+        <section className="section drv-shell">
+          <div className="drv-welcome">
+            <div>
+              <span>Welcome back!</span>
+              <h1>{driver.name}</h1>
+              <p>
+                {driver.vehicleType} | {driver.vehicleNumber}
+              </p>
+            </div>
+            <span className="drv-avatar big">{initials}</span>
+          </div>
+
+          <nav className="drv-tabs" aria-label="Driver sections">
+            {TABS.map((item) => (
+              <button key={item.key} type="button" className={tab === item.key ? "active" : ""} onClick={() => setTab(item.key)}>
+                {item.label}
+                {item.key === "dashboard" && requests.length ? <b>{requests.length}</b> : null}
+              </button>
+            ))}
+          </nav>
 
           {actionMessage ? <p className="status-line">{actionMessage}</p> : null}
           <AlertPopup alert={alertBox} onClose={() => setAlertBox(null)} />
 
-          <div className="booking-list">
-            {bookings.map((booking) => {
-              const busy = actionId === booking._id;
-              const unpaid = booking.paymentStatus !== "paid";
-              return (
-                <article className="booking-card" key={booking._id}>
-                  <div className="booking-card-head">
-                    <div>
-                      <strong>{booking.bookingId}</strong>
-                      <p>
-                        {booking.pickup} -&gt; {booking.destination}
-                      </p>
-                    </div>
-                    <span className="badge">{statusText(booking.status)}</span>
-                  </div>
+          {tab === "dashboard" ? (
+            <>
+              <div className="drv-stats">
+                <div>
+                  <strong>{stats.todaysRides ?? 0}</strong>
+                  <span>Today's Rides</span>
+                </div>
+                <div>
+                  <strong>{stats.past7DaysRides ?? 0}</strong>
+                  <span>Past 7 Days</span>
+                </div>
+                <div>
+                  <strong>Rs {money(stats.weeklyEarnings)}</strong>
+                  <span>7 Days Earnings</span>
+                </div>
+              </div>
+
+              <div className={`share-card ${isOnline ? "on" : ""}`}>
+                <div>
+                  <strong>{isOnline ? "You are online" : "You are offline"}</strong>
                   <p>
-                    Passenger: {booking.user?.name || "-"} |{" "}
-                    {booking.user?.phone ? <a href={`tel:${booking.user.phone}`}>{booking.user.phone}</a> : booking.user?.email || "-"}
+                    {isOnline
+                      ? "You will get ride requests that are close to you. Keep this page open so your location stays current."
+                      : "Go online to start receiving ride requests near you. Your browser will ask for location permission."}
                   </p>
-                  <p>
-                    Vehicle: {booking.vehicleType} | Payment: {paymentChoiceLabel(booking.paymentChoice)} ({booking.paymentStatus})
-                  </p>
-                  <PayoutBox payout={booking.payout} />
-                  {booking.paymentChoice === "qr" && unpaid && booking.paymentReference ? (
-                    <p className="helper-text">
-                      Rider reported a QR payment, reference <strong>{booking.paymentReference}</strong>. Check your UPI app, then confirm below.
+                </div>
+                <button className={isOnline ? "ghost-button" : "primary-button"} type="button" onClick={togglePresence}>
+                  {isOnline ? "Go offline" : "Go online"}
+                </button>
+              </div>
+
+              {liveRides.length ? (
+                <div className={`share-card ${sharing ? "on" : ""}`}>
+                  <div>
+                    <strong>{sharing ? "Sharing your live location with the rider" : "Live location is off"}</strong>
+                    <p>
+                      {sharing
+                        ? "Keep this page open while you drive. The rider sees your position on their tracking map."
+                        : "Turn it on so the rider can watch you arrive. Your browser will ask for location permission."}
                     </p>
-                  ) : null}
-                  {booking.paymentChoice === "cash" && unpaid && ["ride_started", "ride_completed"].includes(booking.status) ? (
-                    <p className="helper-text">Collect Rs {booking.totalAmount} in cash from the passenger.</p>
-                  ) : null}
-                  <p>
-                    {booking.bookingDate} {booking.bookingTime}
-                  </p>
-                  <div className="map-links">
-                    <a href={buildMapsQuery(booking.pickup)} target="_blank" rel="noreferrer">
-                      Pickup map
-                    </a>
-                    <a href={buildMapsQuery(`${booking.pickup} to ${booking.destination}`)} target="_blank" rel="noreferrer">
-                      Route map
-                    </a>
-                    {["pending", "driver_assigned", "driver_reached", "ride_started"].includes(booking.status) ? (
-                      <button className="link-button" type="button" onClick={() => showPassengerLocation(booking._id)}>
-                        Passenger live location
-                      </button>
-                    ) : null}
                   </div>
-                  {passengerMap?.id === booking._id ? (
-                    <LiveMap lat={passengerMap.lat} lng={passengerMap.lng} title="Passenger location" updatedAt={passengerMap.updatedAt} href={passengerMap.href} />
-                  ) : null}
-                  <div className="hero-actions">
-                    {booking.status === "pending" ? (
-                      <>
-                        <button className="primary-button" type="button" onClick={() => respond(booking._id, "accept")} disabled={busy}>
-                          Accept
-                        </button>
-                        <button className="ghost-button" type="button" onClick={() => respond(booking._id, "reject")} disabled={busy}>
-                          Reject
-                        </button>
-                      </>
-                    ) : null}
-                    {booking.status === "driver_assigned" ? (
-                      <>
-                        <button className="primary-button" type="button" onClick={() => moveRide(booking._id, "driver_reached", "Marked as arrived at pickup.")} disabled={busy}>
-                          I have reached pickup
-                        </button>
-                        <button className="ghost-button" type="button" onClick={() => respond(booking._id, "reject")} disabled={busy}>
-                          Reject
-                        </button>
-                      </>
-                    ) : null}
-                    {["driver_assigned", "driver_reached"].includes(booking.status) ? (
-                      <div className="pin-entry">
-                        <input
-                          inputMode="numeric"
-                          maxLength={4}
-                          placeholder="Rider's 4-digit PIN"
-                          aria-label="Rider's 4-digit PIN"
-                          value={pins[booking._id] || ""}
-                          onChange={(e) => setPins({ ...pins, [booking._id]: e.target.value.replace(/\D/g, "").slice(0, 4) })}
-                        />
-                        <button className="primary-button" type="button" onClick={() => startWithPin(booking)} disabled={busy || (pins[booking._id] || "").length !== 4}>
-                          Verify PIN and start ride
-                        </button>
-                      </div>
-                    ) : null}
-                    {booking.status === "ride_started" ? (
-                      <button className="primary-button" type="button" onClick={() => moveRide(booking._id, "ride_completed", "Ride completed. Collect the payment next.")} disabled={busy}>
-                        Complete ride
-                      </button>
-                    ) : null}
-                    {["ride_completed", "payment_settled"].includes(booking.status) && unpaid ? (
-                      <button className="primary-button" type="button" onClick={() => collectPayment(booking._id)} disabled={busy}>
-                        {booking.paymentChoice === "qr" ? "QR payment received" : `Cash Rs ${booking.totalAmount} collected`}
-                      </button>
-                    ) : null}
+                  <button className={sharing ? "ghost-button" : "primary-button"} type="button" onClick={toggleSharing}>
+                    {sharing ? "Stop sharing" : "Share my live location"}
+                  </button>
+                </div>
+              ) : null}
+
+              <h2 className="drv-heading">Ride Requests</h2>
+              <div className="drv-requests">
+                {requests.map(renderRequest)}
+                {!requests.length ? <div className="empty-state">{isOnline ? "No new requests right now. They will appear here." : "Go online to receive ride requests."}</div> : null}
+              </div>
+
+              {inProgress.length ? (
+                <>
+                  <h2 className="drv-heading">Your current rides</h2>
+                  <div className="booking-list">{inProgress.map(renderBookingCard)}</div>
+                </>
+              ) : null}
+            </>
+          ) : null}
+
+          {tab === "wallet" ? (
+            <>
+              <div className="drv-wallet-card">
+                <span>Total Balance</span>
+                <strong>Rs {money(stats.totalEarnings)}</strong>
+                <small>
+                  Your earnings after the {stats.commissionPercent ?? 0}% platform commission. Today: Rs {money(stats.todaysEarnings)} | Last 30 days: Rs {money(stats.monthlyEarnings)}
+                </small>
+                <div className="drv-wallet-actions">
+                  {["Pay In", "Pay Out", "Withdraw"].map((label) => (
+                    <button key={label} type="button" disabled title="Online payments are coming soon">
+                      {label}
+                      <em>Soon</em>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <h2 className="drv-heading">Transaction History</h2>
+              <div className="drv-history">
+                {paidRides.map((booking) => (
+                  <div className="drv-history-row" key={booking._id}>
+                    <div>
+                      <strong>Ride payment received</strong>
+                      <span>
+                        {booking.bookingId} | {booking.paidAt ? new Date(booking.paidAt).toLocaleString() : booking.bookingDate}
+                      </span>
+                      <span>
+                        Fare Rs {money(booking.payout?.fare)} - commission Rs {money(booking.payout?.commission)}
+                      </span>
+                    </div>
+                    <b className="plus">+Rs {money(booking.payout?.driverEarning)}</b>
                   </div>
-                </article>
-              );
-            })}
-            {!bookings.length ? <div className="empty-state">No driver bookings yet.</div> : null}
-          </div>
+                ))}
+                {!paidRides.length ? <div className="empty-state">No payments yet. Completed and paid rides will show up here.</div> : null}
+              </div>
+            </>
+          ) : null}
+
+          {tab === "rides" ? (
+            <>
+              <div className="drv-segment">
+                <button type="button" className={rideTab === "upcoming" ? "active" : ""} onClick={() => setRideTab("upcoming")}>
+                  Upcoming ({upcomingRides.length})
+                </button>
+                <button type="button" className={rideTab === "past" ? "active" : ""} onClick={() => setRideTab("past")}>
+                  Past Rides ({pastRides.length})
+                </button>
+              </div>
+              <div className="booking-list">
+                {visibleRides.map(renderBookingCard)}
+                {!visibleRides.length ? <div className="empty-state">{rideTab === "upcoming" ? "No upcoming rides." : "No past rides yet."}</div> : null}
+              </div>
+            </>
+          ) : null}
+
+          {tab === "profile" ? (
+            <>
+              <div className="drv-profile-card">
+                <span className="drv-avatar big">{initials}</span>
+                <h2>{driver.name}</h2>
+                <p>{driver.mobile}</p>
+                <span className="drv-chip">
+                  {driver.vehicleType} &bull; {driver.vehicleNumber}
+                </span>
+              </div>
+              <div className="drv-stats">
+                <div>
+                  <strong>{stats.completedRides ?? 0}</strong>
+                  <span>Total Rides</span>
+                </div>
+                <div>
+                  <strong>Rs {money(stats.totalEarnings)}</strong>
+                  <span>Earnings</span>
+                </div>
+                <div>
+                  <strong>{stats.avgRating ? Number(stats.avgRating).toFixed(1) : "-"}</strong>
+                  <span>Rating</span>
+                </div>
+              </div>
+
+              <div className="drv-menu">
+                <div className="drv-menu-row">
+                  <div>
+                    <strong>Driver Mode</strong>
+                    <span>Switch back to user mode</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="drv-switch on"
+                    aria-label="Switch back to user mode"
+                    onClick={() => {
+                      logout();
+                      navigate("/login");
+                    }}
+                  />
+                </div>
+                <button type="button" className="drv-menu-row" onClick={() => setTab("wallet")}>
+                  <strong>Wallet</strong>
+                  <span>Rs {money(stats.totalEarnings)}</span>
+                </button>
+                <button type="button" className="drv-menu-row" onClick={() => setSupportOpen((open) => !open)}>
+                  <strong>Help &amp; Support</strong>
+                  <span>{supportOpen ? "Close" : "Write to us"}</span>
+                </button>
+                {supportOpen ? (
+                  <form className="drv-support" onSubmit={sendSupport}>
+                    <textarea rows={4} placeholder="Tell us what you need help with" value={support.message} onChange={(e) => setSupport({ ...support, message: e.target.value })} />
+                    <button className="primary-button" type="submit" disabled={support.sending || !support.message.trim()}>
+                      {support.sending ? "Sending..." : "Send message"}
+                    </button>
+                    {support.note ? <p className="helper-text">{support.note}</p> : null}
+                  </form>
+                ) : null}
+                {whatsappNumber ? (
+                  <a className="drv-menu-row" href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noreferrer">
+                    <strong>Chat Support</strong>
+                    <span>WhatsApp</span>
+                  </a>
+                ) : (
+                  <button type="button" className="drv-menu-row" onClick={() => setSupportOpen(true)}>
+                    <strong>Chat Support</strong>
+                    <span>Send us a message</span>
+                  </button>
+                )}
+                <button type="button" className="drv-menu-row danger" onClick={logout}>
+                  <strong>Logout</strong>
+                </button>
+              </div>
+
+              <DriverProfilePanel
+                profile={dashboard?.driver}
+                onSaved={(updated) => {
+                  setDriver((current) => ({ ...current, ...updated }));
+                  loadDashboard();
+                }}
+              />
+            </>
+          ) : null}
         </section>
       </main>
     </WebsiteShell>
@@ -5000,8 +5253,8 @@ function PaymentResultPage({ type }) {
           </p>
           {type === "success" && bookingId ? <p>Booking reference: {bookingId}</p> : null}
           <div className="hero-actions">
-            <Link className="primary-button" to="/dashboard">
-              Go to Dashboard
+            <Link className="primary-button" to="/account">
+              Go to My Account
             </Link>
             <Link className="ghost-button" to="/">
               Back Home
@@ -5039,7 +5292,8 @@ export default function Website() {
       <Route path="/driver/login" element={<DriverLoginPage />} />
       <Route path="/driver/forgot-password" element={<DriverForgotPasswordPage />} />
       <Route path="/driver/dashboard" element={<DriverDashboardPage />} />
-      <Route path="/dashboard" element={<DashboardPage />} />
+      <Route path="/account" element={<DashboardPage />} />
+      <Route path="/dashboard" element={<Navigate to="/account" replace />} />
       <Route path="/hotels" element={<HotelPage />} />
       <Route path="/hotels/:slug" element={<HotelDetailRoute />} />
       <Route path="/dharamshalas" element={<DharamshalaPage />} />
@@ -5049,6 +5303,7 @@ export default function Website() {
       <Route path="/temples" element={<TemplePage />} />
       <Route path="/temples/:slug" element={<TempleDetailRoute />} />
       <Route path="/parikrama" element={<ParikramaPage />} />
+      <Route path="/around-me" element={<AroundMePage />} />
       <Route path="/travel-guide" element={<TravelGuidePage />} />
       <Route path="/attractions" element={<AttractionsPage />} />
       <Route path="/blog" element={<BlogPage />} />
