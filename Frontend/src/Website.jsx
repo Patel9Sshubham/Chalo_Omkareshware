@@ -389,6 +389,86 @@ const blogPosts = [
   }
 ];
 
+
+const BANNERS = {
+  "/hotels": { image: "/images/ghat-evening.jpg", line: "stays for every budget" },
+  "/dharamshalas": { image: "/images/narmada-view.jpg", line: "simple, trusted pilgrim stays" },
+  "/temples": { image: "/images/temple-main.jpg", line: "darshan, timings and stories" },
+  "/restaurants": { image: "/images/thali.jpg", line: "local flavours by the Narmada" },
+  "/parikrama": { image: "/images/gomukh-ghat.jpg", line: "walk the sacred circuit" },
+  "/around-me": { image: "/images/narmada.jpg", line: "what is close to you right now" },
+  "/travel-guide": { image: "/images/mamleshwar.jpg", line: "plan your pilgrimage" },
+  "/attractions": { image: "/images/dam.jpg", line: "beyond the temple" },
+  "/blog": { image: "/images/siddhnath.jpg", line: "stories and tips" }
+};
+
+/** Photo banner on the discovery pages: big title, slow parallax, and the back button. */
+function PageBanner({ title, image, line, onBack }) {
+  const ref = useRef(null);
+  useHeroParallax(ref);
+  return (
+    <section className="page-banner" ref={ref}>
+      <img className="page-banner-image" src={image} alt="" />
+      <div className="page-banner-shade" />
+      <button className="back-button page-banner-back" type="button" onClick={onBack}>
+        Back
+      </button>
+      <div className="page-banner-copy">
+        <h1>{title}</h1>
+        <p>
+          <span>{line}</span>
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Site-wide scroll reveal: cards and section headings fade up as they enter the screen on every page
+ * (except Home, which does its own). New elements that appear later (after data loads) are picked up too.
+ */
+function useSiteReveal(pathname) {
+  useEffect(() => {
+    if (pathname === "/") return undefined;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || typeof IntersectionObserver === "undefined") return undefined;
+    const SELECTOR = ".info-card, .section-heading, .feature-card";
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("in");
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.1, rootMargin: "0px 0px -5% 0px" }
+    );
+    const tag = (root) => {
+      const found = root.matches?.(SELECTOR) ? [root] : [];
+      root.querySelectorAll?.(SELECTOR).forEach((node) => found.push(node));
+      found.forEach((node, index) => {
+        if (node.classList.contains("in")) return;
+        if (!node.hasAttribute("data-reveal")) {
+          node.setAttribute("data-reveal", "");
+          node.style.setProperty("--d", `${(index % 6) * 60}ms`);
+        }
+        // Observing twice is harmless, and it matters: the effect can run again (StrictMode) with fresh observers.
+        io.observe(node);
+      });
+    };
+    tag(document.body);
+    const mo = new MutationObserver((records) => {
+      records.forEach((record) => record.addedNodes.forEach((node) => node.nodeType === 1 && tag(node)));
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      io.disconnect();
+      mo.disconnect();
+    };
+  }, [pathname]);
+}
+
 function WebsiteShell({ children }) {
   const { user, logout } = useAuth();
   const { driver, logout: driverLogout } = useDriverAuth();
@@ -398,6 +478,7 @@ function WebsiteShell({ children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const canGoBack = typeof window !== "undefined" && window.history.length > 1;
+  useSiteReveal(location.pathname);
   const pageTitleMap = {
     "/": "Home",
     "/account": "My Account",
@@ -481,6 +562,7 @@ function WebsiteShell({ children }) {
 
   return (
     <div>
+      <ScrollProgress />
       <header className="topbar" ref={navWrapRef}>
         <div className="brand">
           <div className="brand-mark">CO</div>
@@ -572,7 +654,14 @@ function WebsiteShell({ children }) {
       </header>
       {/* The home page leads with a full-bleed hero, so a "back to home" bar
           above it would be both redundant and visually in the way. */}
-      {location.pathname === "/" ? null : (
+      {location.pathname === "/" ? null : BANNERS[location.pathname] ? (
+        <PageBanner
+          title={pageTitle}
+          image={BANNERS[location.pathname].image}
+          line={BANNERS[location.pathname].line}
+          onBack={() => (canGoBack ? navigate(-1) : navigate("/"))}
+        />
+      ) : (
         <div className="user-pagebar">
           <button
             className="back-button"
@@ -593,7 +682,9 @@ function WebsiteShell({ children }) {
           </div>
         </div>
       )}
-      {children}
+      <div className="route-fade" key={location.pathname}>
+        {children}
+      </div>
       <SiteFooter />
     </div>
   );
@@ -674,11 +765,376 @@ function useSeo(title, description, schema) {
   }, [title, description, schema]);
 }
 
-function Hero({ featured }) {
-  const visualItems = (featured || []).slice(0, 4);
+
+/** Fades elements in as they scroll into view. Elements opt in with the data-reveal attribute. */
+function useReveal(dependency) {
+  useEffect(() => {
+    const nodes = Array.from(document.querySelectorAll("[data-reveal]:not(.in)"));
+    if (!nodes.length) return undefined;
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || typeof IntersectionObserver === "undefined") {
+      nodes.forEach((node) => node.classList.add("in"));
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("in");
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -6% 0px" }
+    );
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [dependency]);
+}
+
+/** Moves the hero content slightly slower than the page while scrolling (a calm parallax). */
+function useHeroParallax(ref) {
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const y = Math.min(window.scrollY, 900);
+      node.style.setProperty("--py", `${Math.round(y * 0.25)}px`);
+      node.style.setProperty("--fade", String(Math.max(0, 1 - y / 700)));
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    update();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [ref]);
+}
+
+
+const ROTATING_WORDS = ["Temples", "Narmada Ghats", "Stays", "Local Food", "Rides"];
+
+function RotatingWord() {
+  const [index, setIndex] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const timer = setInterval(() => setIndex((current) => (current + 1) % ROTATING_WORDS.length), 2600);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <p className="hero-rotator" aria-live="off">
+      Discover <b key={index}>{ROTATING_WORDS[index]}</b>
+    </p>
+  );
+}
+
+/** A thin bar at the top of the page that fills as the visitor scrolls. */
+function ScrollProgress() {
+  const barRef = useRef(null);
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const ratio = max > 0 ? Math.min(1, window.scrollY / max) : 0;
+      if (barRef.current) barRef.current.style.transform = `scaleX(${ratio})`;
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    update();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
+  return <div className="scroll-progress" ref={barRef} aria-hidden="true" />;
+}
+
+const MARQUEE_PLACES = ["Omkareshwar Jyotirlinga", "Mamleshwar Temple", "Siddhnath Temple", "Gomukh Ghat", "Narmada Aarti", "Omkareshwar Dam", "Parikrama Path", "Kajal Rani Cave", "Gajanan Maharaj Temple"];
+
+function PlacesMarquee() {
+  const row = [...MARQUEE_PLACES, ...MARQUEE_PLACES];
+  return (
+    <div className="marquee" aria-hidden="true">
+      <div className="marquee-track">
+        {row.map((name, index) => (
+          <span key={`${name}-${index}`}>{name}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+
+/**
+ * Endless slider of photo cards: drifts left on its own, pauses on hover or touch, and can be moved by hand
+ * with the arrows, a swipe, the trackpad or the mouse wheel. The cards are listed twice so it loops seamlessly.
+ */
+function PhotoSlider({ items }) {
+  const scroller = useRef(null);
+  const hold = useRef(0);
+  const hovering = useRef(false);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return undefined;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    let frame = 0;
+    let started = false;
+    let position = 0;
+    const setSpan = () => {
+      // One full set of cards = distance from the first card to the first card of the next set.
+      const cards = el.getElementsByClassName("photo-card");
+      const count = cards.length / 3;
+      return count >= 1 ? cards[count].offsetLeft - cards[0].offsetLeft : 0;
+    };
+    const tick = () => {
+      const span = setSpan();
+      if (span > 0) {
+        if (!started) {
+          // Start on the middle copy so there is room to scroll both ways.
+          el.scrollLeft = span;
+          position = span;
+          started = true;
+        }
+        const busy = reduce || hovering.current || Date.now() < hold.current;
+        if (busy) {
+          // Hands off: let the visitor's own scroll (arrows, swipe, wheel) run untouched.
+          position = el.scrollLeft;
+        } else {
+          position += 0.7;
+          el.scrollLeft = position;
+          position = el.scrollLeft > 0 ? Math.max(position, el.scrollLeft) : position;
+        }
+        // Jump by one whole set when near either edge; the cards look identical, so nobody sees it.
+        if (el.scrollLeft >= span * 1.5) {
+          el.scrollLeft -= span;
+          position = el.scrollLeft;
+        } else if (el.scrollLeft < span * 0.5) {
+          el.scrollLeft += span;
+          position = el.scrollLeft;
+        }
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  const move = (direction) => {
+    const el = scroller.current;
+    if (!el) return;
+    hold.current = Date.now() + 2500;
+    const step = (el.querySelector(".photo-card")?.offsetWidth || 260) + 18;
+    el.scrollBy({ left: direction * step * 2, behavior: "smooth" });
+  };
+
+  const pause = () => {
+    hold.current = Date.now() + 2500;
+  };
 
   return (
-    <section className="hero">
+    <div className="photo-slider-wrap" data-reveal>
+      <button type="button" className="slider-arrow left" aria-label="Scroll left" onClick={() => move(-1)}>
+        &#8249;
+      </button>
+      <div
+        className="photo-slider"
+        ref={scroller}
+        onMouseEnter={() => (hovering.current = true)}
+        onMouseLeave={() => (hovering.current = false)}
+        onTouchStart={pause}
+        onWheel={pause}
+        onPointerDown={pause}
+      >
+        <div className="photo-slider-track">
+          {[0, 1, 2].flatMap((copy) =>
+            items.map((item) => {
+              const look = CATEGORY_LOOK[item.key] || { to: `/category/${item.key}`, image: "/images/narmada.jpg", blurb: "Discover more" };
+              return (
+                <Link className="photo-card" key={`${copy}-${item.key}`} to={look.to} tabIndex={copy === 1 ? 0 : -1} aria-hidden={copy === 1 ? undefined : "true"} draggable={false}>
+                  <img src={look.image} alt="" loading="lazy" draggable={false} />
+                  <div className="photo-card-body">
+                    <h3>{item.title}</h3>
+                    <p>{look.blurb}</p>
+                  </div>
+                </Link>
+              );
+            })
+          )}
+        </div>
+      </div>
+      <button type="button" className="slider-arrow right" aria-label="Scroll right" onClick={() => move(1)}>
+        &#8250;
+      </button>
+    </div>
+  );
+}
+
+
+const STAY_TABS = [
+  { key: "all", label: "All", types: ["hotel", "dharamshala", "restaurant", "temple", "service"] },
+  { key: "stay", label: "Stays", types: ["hotel", "dharamshala"] },
+  { key: "food", label: "Food", types: ["restaurant"] },
+  { key: "temple", label: "Temples", types: ["temple"] },
+  { key: "service", label: "Services", types: ["service"] }
+];
+const TYPE_LABEL = { hotel: "Hotel", dharamshala: "Dharamshala", restaurant: "Restaurant", temple: "Temple", service: "Service" };
+
+function detailLink(item) {
+  const base = { hotel: "/hotels", dharamshala: "/dharamshalas", restaurant: "/restaurants", temple: "/temples" }[item.type];
+  if (base && item.slug) return `${base}/${item.slug}`;
+  return /ride/i.test(item.name) ? "/ride" : "/contact";
+}
+
+/** Stays & Services on the home page: filter chips and big photo cards that re-animate on every filter change. */
+function StaysShowcase({ items }) {
+  const [tab, setTab] = useState("all");
+  const active = STAY_TABS.find((t) => t.key === tab) || STAY_TABS[0];
+  const list = (items || [])
+    .filter((item) => active.types.includes(item.type))
+    // Listings that have a photo come first so the section always looks complete.
+    .sort((a, b) => Number(Boolean(b.imageUrl)) - Number(Boolean(a.imageUrl)))
+    .slice(0, 8);
+  const counts = Object.fromEntries(STAY_TABS.map((t) => [t.key, (items || []).filter((item) => t.types.includes(item.type)).length]));
+
+  if (!items?.length) return <div className="empty-state">No featured listings yet.</div>;
+
+  return (
+    <div className="stays">
+      <div className="stay-tabs" role="tablist" data-reveal>
+        {STAY_TABS.filter((t) => counts[t.key] > 0).map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? "active" : ""} onClick={() => setTab(t.key)}>
+            {t.label}
+            <b>{counts[t.key]}</b>
+          </button>
+        ))}
+      </div>
+      <div className="stay-grid" key={tab}>
+        {list.map((item, index) => (
+          <Link className="stay-card" key={item._id} to={detailLink(item)} style={{ "--i": index }}>
+            <div className="stay-photo">
+              <ListingImage sources={[item.imageUrl, ...(item.gallery || [])]} alt={item.name} label={item.name} />
+              <span className="stay-type">{TYPE_LABEL[item.type] || item.type}</span>
+              {item.rating ? <span className="stay-rating">&#9733; {Number(item.rating).toFixed(1)}</span> : null}
+            </div>
+            <div className="stay-body">
+              <h3>{item.name}</h3>
+              <p className="stay-where">{item.location || item.city}</p>
+              <p className="stay-desc">{item.description}</p>
+              <div className="stay-foot">
+                <strong>{Number(item.price) > 0 ? `Rs ${item.price}` : item.priceRange || "Free"}</strong>
+                <span className="stay-go">
+                  View <i>&rarr;</i>
+                </span>
+              </div>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+
+/** Popular routes as tickets: From -> To with a travelling dot, the price and a booking button. */
+function RouteTickets({ items }) {
+  if (!items?.length) return <div className="empty-state">No routes available yet.</div>;
+  return (
+    <div className="route-grid">
+      {items.map((item, index) => {
+        const parts = String(item.name || "").split(/\s+to\s+/i);
+        const isRoute = parts.length === 2;
+        return (
+          <article className="route-ticket" key={item._id || item.name} data-reveal style={{ "--d": `${(index % 4) * 80}ms` }}>
+            <div className="route-top">
+              <span className="route-kind">{item.category || (isRoute ? "Route" : item.type)}</span>
+              {item.rating ? <span className="route-rating">&#9733; {Number(item.rating).toFixed(1)}</span> : null}
+            </div>
+            {isRoute ? (
+              <div className="route-path">
+                <div className="route-stop">
+                  <small>From</small>
+                  <strong>{parts[0]}</strong>
+                </div>
+                <div className="route-line" aria-hidden="true">
+                  <i />
+                </div>
+                <div className="route-stop end">
+                  <small>To</small>
+                  <strong>{parts[1]}</strong>
+                </div>
+              </div>
+            ) : (
+              <h3 className="route-title">{item.name}</h3>
+            )}
+            <p className="route-desc">{item.description}</p>
+            <div className="route-bottom">
+              <div>
+                <small>{Number(item.price) > 0 ? "Fare from" : "Cost"}</small>
+                <strong>{Number(item.price) > 0 ? `Rs ${item.price}` : "Free"}</strong>
+              </div>
+              <Link className="route-book" to={/assistance|support|help/i.test(item.name) ? "/contact" : "/ride"}>
+                {/assistance|support|help/i.test(item.name) ? "Contact" : "Book this route"}
+                <i>&rarr;</i>
+              </Link>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function BigHeading({ title, subtitle, tone = "blue" }) {
+  return (
+    <div className={`big-heading ${tone}`} data-reveal>
+      <h2>{title}</h2>
+      {subtitle ? (
+        <p>
+          <span>{subtitle}</span>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const HERO_TABS = [
+  { label: "Book a Ride", to: "/ride" },
+  { label: "Stay", to: "/hotels" },
+  { label: "Temples", to: "/temples" },
+  { label: "Food", to: "/restaurants" },
+  { label: "Parikrama", to: "/parikrama" },
+  { label: "Around Me", to: "/around-me" }
+];
+
+const CATEGORY_LOOK = {
+  hotel: { to: "/hotels", image: "/images/ghat-evening.jpg", blurb: "Hotels for every budget" },
+  dharamshala: { to: "/dharamshalas", image: "/images/narmada-view.jpg", blurb: "Simple, trusted stays" },
+  temple: { to: "/temples", image: "/images/temple-main.jpg", blurb: "Darshan and timings" },
+  restaurant: { to: "/restaurants", image: "/images/thali.jpg", blurb: "Local thali and more" },
+  guide: { to: "/travel-guide", image: "/images/gomukh-ghat.jpg", blurb: "Plan your pilgrimage" },
+  attraction: { to: "/attractions", image: "/images/dam.jpg", blurb: "Beyond the temple" }
+};
+const DEFAULT_CATEGORIES = ["temple", "hotel", "restaurant", "dharamshala", "guide", "attraction"].map((key) => ({
+  key,
+  title: { temple: "Temples", hotel: "Hotels", restaurant: "Restaurants", dharamshala: "Dharamshalas", guide: "Travel Guide", attraction: "Attractions" }[key]
+}));
+
+function Hero({ featured }) {
+  const visualItems = (featured || []).slice(0, 4);
+  const heroRef = useRef(null);
+  useHeroParallax(heroRef);
+
+  return (
+    <section className="hero" ref={heroRef}>
       <video
         className="hero-background-video"
         src="/videos/hero-river.mp4"
@@ -692,6 +1148,7 @@ function Hero({ featured }) {
       <div className="hero-copy">
         <span className="pill">Premium local travel platform</span>
         <h1>Travel Smarter with Chalo Omkareshwar</h1>
+        <RotatingWord />
         <p>
           Book rides, discover hotels, explore temples, and connect with local businesses through one trusted
           Omkareshwar platform.
@@ -729,26 +1186,6 @@ function Hero({ featured }) {
         </div>
       </div>
       <div className="hero-panel">
-        <div className="hero-scene">
-          <div className="hero-scene-orb orb-one" />
-          <div className="hero-scene-orb orb-two" />
-          <div className="hero-scene-orb orb-three" />
-          <div className="hero-scene-card hero-scene-card-main">
-            <span className="scene-label">Live travel flow</span>
-            <strong>Omkareshwar Temple to River Ghat</strong>
-            <p>Route animation, booking updates and service suggestions in one view.</p>
-            <div className="scene-route">
-              <span />
-              <span />
-              <span />
-            </div>
-          </div>
-          <div className="hero-scene-card hero-scene-card-side">
-            <span className="scene-label">Popular stay</span>
-            <strong>Verified accommodations</strong>
-            <p>Fast contact, directions and support.</p>
-          </div>
-        </div>
         <div className="glass-card booking-card">
           <h3>Quick Ride Booking</h3>
           <p>Plan the route in seconds, get fare estimate and live travel tracking.</p>
@@ -773,6 +1210,13 @@ function Hero({ featured }) {
           ))}
         </div>
       </div>
+      <nav className="hero-tabs" aria-label="Quick links">
+        {HERO_TABS.map((tab) => (
+          <Link key={tab.to} to={tab.to}>
+            {tab.label}
+          </Link>
+        ))}
+      </nav>
     </section>
   );
 }
@@ -1310,80 +1754,102 @@ function HomePage() {
   useEffect(() => {
     api.get("/listings/home").then((response) => setData(response.data));
   }, []);
+  useReveal(data);
+
+  // The banner video only plays while it is on screen (the file is large).
+  useEffect(() => {
+    const video = document.querySelector(".video-band-media");
+    if (!video || typeof IntersectionObserver === "undefined") return undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) video.play().catch(() => {});
+      else video.pause();
+    });
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <WebsiteShell>
-      <main className="page">
+      <main className="page home-page">
         <Hero featured={data.featured} />
+        <PlacesMarquee />
 
-        <section className="section" id="explore">
-          <SectionHeading
-            eyebrow="Featured Categories"
-            title="Everything a traveler needs in one place"
-            subtitle="Ride booking, stays, temple guidance, food, and local travel support."
-          />
-          <div className="pill-grid">
-            {(data.categories || []).map((item) => (
-              <Link
-                className="pill-card"
-                key={item.key}
-                to={
-                  item.key === "hotel"
-                    ? "/hotels"
-                    : item.key === "dharamshala"
-                      ? "/dharamshalas"
-                      : item.key === "temple"
-                        ? "/temples"
-                        : item.key === "restaurant"
-                          ? "/restaurants"
-                          : item.key === "guide"
-                            ? "/travel-guide"
-                            : item.key === "attraction"
-                              ? "/attractions"
-                              : `/category/${item.key}`
-                }
-              >
-                {item.title}
+        <section className="section home-section" id="explore">
+          <BigHeading title="Explore" subtitle="everything Omkareshwar in one place" />
+          <PhotoSlider items={data.categories?.length ? data.categories : DEFAULT_CATEGORIES} />
+        </section>
+
+        <section className="video-band">
+          <video className="video-band-media" src="/videos/hero-river.mp4" muted loop playsInline preload="none" aria-hidden="true" />
+          <div className="video-band-shade" />
+          <div className="video-band-copy" data-reveal>
+            <span>Narmada &bull; Omkareshwar</span>
+            <h2>Where the river meets devotion</h2>
+            <p>Walk the sacred Parikrama with live GPS, an audio guide at every stop and a certificate at the end.</p>
+            <div className="band-cta">
+              <Link className="pill-cta" to="/parikrama">
+                Start Parikrama
               </Link>
-            ))}
+              <Link className="pill-cta alt" to="/around-me">
+                Around Me
+              </Link>
+            </div>
           </div>
         </section>
 
-        <section className="section">
-          <SectionHeading
-            eyebrow="Popular Routes"
-            title="Most used connections"
-            subtitle="Quick access to the routes pilgrims and travelers ask for most."
-          />
-          <CardGrid items={data.popularRoutes} emptyText="No routes available yet." />
+        <section className="band band-routes">
+          <div className="band-inner">
+            <BigHeading title="Popular Routes" subtitle="most used connections" tone="navy" />
+            <RouteTickets items={data.popularRoutes} />
+            <div className="band-cta" data-reveal>
+              <Link className="pill-cta" to="/ride">
+                Book a ride
+              </Link>
+            </div>
+          </div>
         </section>
 
-        <section className="section">
-          <SectionHeading
-            eyebrow="Featured Stays and Services"
-            title="Trusted options for every type of visitor"
-            subtitle="Show the most useful listings first so users can decide faster."
-          />
-          <CardGrid items={data.featured} emptyText="No featured listings yet." />
+        <section className="section home-section">
+          <BigHeading title="Stays & Services" subtitle="trusted options for every visitor" />
+          <StaysShowcase items={data.featured} />
+          <div className="band-cta" data-reveal>
+            <Link className="pill-cta" to="/hotels">
+              Discover more
+            </Link>
+          </div>
         </section>
 
-        <section className="section">
-          <SectionHeading
-            eyebrow="Why Chalo Omkareshwar"
-            title="Designed for trust, speed and local convenience"
-            subtitle="The experience is built around pilgrim comfort and local mobility."
-          />
-          <div className="feature-grid">
-            {[
-              { title: "Reliable booking", text: "Book rides with clear price estimation and secure login." },
-              { title: "Local discovery", text: "Find hotels, dharamshalas, restaurants and temples in one flow." },
-              { title: "Live ride tracking", text: "See your driver on the map and get email updates at every step of the ride." }
-            ].map((item) => (
-              <article className="feature-card" key={item.title}>
-                <h3>{item.title}</h3>
-                <p>{item.text}</p>
-              </article>
-            ))}
+        <section className="band band-dark">
+          <div className="band-inner">
+            <BigHeading title="Why Chalo" subtitle="built for pilgrims and local travel" tone="white" />
+            <div className="why-grid">
+              {[
+                { n: "01", title: "Reliable booking", text: "Book rides with clear price estimation and secure login." },
+                { n: "02", title: "Local discovery", text: "Find hotels, dharamshalas, restaurants and temples in one flow." },
+                { n: "03", title: "Live ride tracking", text: "See your driver on the map and get email updates at every step of the ride." }
+              ].map((item, index) => (
+                <article className="why-card" key={item.n} data-reveal style={{ "--d": `${index * 90}ms` }}>
+                  <span>{item.n}</span>
+                  <h3>{item.title}</h3>
+                  <p>{item.text}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="section home-section cta-final" data-reveal>
+          <h2>Ready for your Omkareshwar journey?</h2>
+          <div className="band-cta">
+            <Link className="pill-cta" to="/ride">
+              Book a ride
+            </Link>
+            <Link className="pill-cta alt" to="/driver-apply">
+              Become a driver
+            </Link>
+            <Link className="pill-cta alt" to="/list-your-business">
+              List your business
+            </Link>
           </div>
         </section>
 
@@ -3368,92 +3834,198 @@ function DriverApplyPage() {
     </label>
   );
 
+  const [showPassword, setShowPassword] = useState(false);
+  const requiredKeys = DRIVER_FIELD_ORDER;
+  const doneCount = requiredKeys.filter((key) => !checkDriverField(key, form)).length;
+  const progress = Math.round((doneCount / requiredKeys.length) * 100);
+  const VEHICLES = [
+    { value: "bike", label: "Bike", hint: "1 passenger" },
+    { value: "auto", label: "Auto", hint: "3 passengers" },
+    { value: "cab", label: "Cab", hint: "4 passengers" },
+    { value: "traveller", label: "Traveller", hint: "8-12 passengers" }
+  ];
+  const DOCUMENTS = [
+    ["driverPhoto", "Your photo", true],
+    ["licenseCopy", "Driving licence copy", true],
+    ["rcBook", "Vehicle RC book", true],
+    ["aadharCard", "Aadhar card", false],
+    ["vehiclePhoto", "Vehicle photo", false],
+    ["insuranceCopy", "Insurance copy", false]
+  ];
+
   return (
     <WebsiteShell>
-      <main className="page">
-        <section className="section">
-          <SectionHeading
-            eyebrow="Become a Driver"
-            title="Driver registration form"
-            subtitle="Apply for bike, auto, cab or traveller onboarding."
-          />
-          <form className="driver-form" key={formVersion} onSubmit={submitDriver} noValidate>
-            <div className="form-section-title">Personal details</div>
-            {text("name", "Full name", { placeholder: "e.g. Ramesh Kumar", autoComplete: "name" })}
-            {text("mobile", "Mobile number", { inputMode: "numeric", placeholder: "10-digit mobile", autoComplete: "tel-national", maxLength: 10 })}
-            {text("email", "Email", { type: "email", placeholder: "name@example.com", autoComplete: "email" })}
-            {text("address", "Address", { placeholder: "Town / area" })}
+      <main className="page apply-page">
+        <div className="apply-layout">
+          <aside className="apply-aside">
+            <span className="apply-pill">Become a Driver</span>
+            <h1>Drive with Chalo Omkareshwar</h1>
+            <p>Earn by taking pilgrims and visitors around Omkareshwar. Fixed commission, clear fares and rides sent straight to your phone.</p>
+            <ul className="apply-perks">
+              <li>
+                <b>Rides near you</b>
+                <span>Go online and get requests from riders close to you.</span>
+              </li>
+              <li>
+                <b>Clear earnings</b>
+                <span>See the fare, the commission and your take-home for every ride.</span>
+              </li>
+              <li>
+                <b>Cash or QR</b>
+                <span>Collect payment directly from the rider after the trip.</span>
+              </li>
+            </ul>
+            <ol className="apply-steps">
+              <li>
+                <i>1</i> Fill this form and upload your documents
+              </li>
+              <li>
+                <i>2</i> Our team verifies your details
+              </li>
+              <li>
+                <i>3</i> Sign in with your mobile number and start driving
+              </li>
+            </ol>
+          </aside>
 
-            <div className="form-section-title">Vehicle and licence</div>
-            <label className="field" data-field="vehicleType">
-              <span>Vehicle type</span>
-              <select value={form.vehicleType} onChange={(e) => setForm({ ...form, vehicleType: e.target.value })}>
-                <option value="bike">Bike</option>
-                <option value="auto">Auto</option>
-                <option value="cab">Cab</option>
-                <option value="traveller">Traveller</option>
-              </select>
-            </label>
-            {text("vehicleNumber", "Vehicle number", { placeholder: "MP09 AB 1234" })}
-            {text("licenseNumber", "License number", { placeholder: "e.g. MP0920200012345" })}
-            {text("aadharNumber", "Aadhar number", { inputMode: "numeric", placeholder: "12-digit Aadhar number", maxLength: 12 })}
-            {text("experienceYears", "Years of experience", { inputMode: "numeric", placeholder: "0", maxLength: 2 })}
-            <label className={`field${errors.password ? " has-error" : ""}`} data-field="password">
-              <span>Login password</span>
-              <input
-                type="password"
-                placeholder="At least 8 characters"
-                autoComplete="new-password"
-                value={form.password}
-                aria-invalid={Boolean(errors.password)}
-                onChange={(e) => {
-                  setForm({ ...form, password: e.target.value });
-                  setError("password", "");
-                }}
-                onBlur={() => blur("password")}
-              />
-              {errors.password ? <small className="field-error" role="alert">{errors.password}</small> : null}
-            </label>
+          <div className="apply-main">
+            <div className="apply-progress" aria-label={`Form ${progress}% complete`}>
+              <div className="apply-progress-top">
+                <strong>Driver registration</strong>
+                <span>{progress}% complete</span>
+              </div>
+              <div className="apply-bar">
+                <i style={{ width: `${progress}%` }} />
+              </div>
+            </div>
 
-            <div className="form-section-title">Documents (photo or PDF, up to 3 MB each)</div>
-            {[
-              ["driverPhoto", "Your photo", true],
-              ["licenseCopy", "Driving licence copy", true],
-              ["rcBook", "Vehicle RC book", true],
-              ["aadharCard", "Aadhar card (optional)", false],
-              ["vehiclePhoto", "Vehicle photo (optional)", false],
-              ["insuranceCopy", "Insurance copy (optional)", false]
-            ].map(([key, label, required]) => (
-              <label className={`field${errors[key] ? " has-error" : ""}`} key={key} data-field={key}>
-                <span>
-                  {label}
-                  {required ? " *" : ""}
-                </span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  disabled={uploading[key]}
-                  onChange={(e) => uploadDocument(key, e.target.files?.[0])}
-                />
-                {errors[key] ? (
-                  <small className="field-error" role="alert">{errors[key]}</small>
-                ) : (
-                  <small className="helper-text">
-                    {uploading[key] ? "Uploading..." : form.documents[key] ? `Uploaded: ${uploadNames[key] || "file"}` : required ? "Required" : "Optional"}
-                  </small>
-                )}
-              </label>
-            ))}
-            <p className="helper-text form-wide">
-              Your documents are stored privately and only our verification team can open them. See our{" "}
-              <Link to="/privacy">Privacy Policy</Link>.
-            </p>
-            <button className="primary-button" type="submit" disabled={loading || Object.values(uploading).some(Boolean)}>
-              {loading ? "Submitting..." : "Submit Application"}
-            </button>
-          </form>
-          {message ? <p className={`status-line${message.startsWith("Please fix") ? " error" : ""}`}>{message}</p> : null}
-        </section>
+            {message ? <p className={`status-line${message.startsWith("Please fix") ? " error" : ""}`}>{message}</p> : null}
+
+            <form className="apply-form" key={formVersion} onSubmit={submitDriver} noValidate>
+              <section className="apply-card">
+                <header>
+                  <span>1</span>
+                  <div>
+                    <h2>Personal details</h2>
+                    <p>As they appear on your licence.</p>
+                  </div>
+                </header>
+                <div className="apply-grid">
+                  {text("name", "Full name", { placeholder: "e.g. Ramesh Kumar", autoComplete: "name" })}
+                  {text("mobile", "Mobile number", { inputMode: "numeric", placeholder: "10-digit mobile", autoComplete: "tel-national", maxLength: 10 })}
+                  {text("email", "Email", { type: "email", placeholder: "name@example.com", autoComplete: "email" })}
+                  {text("address", "Address", { placeholder: "Town / area" })}
+                </div>
+              </section>
+
+              <section className="apply-card">
+                <header>
+                  <span>2</span>
+                  <div>
+                    <h2>Vehicle and licence</h2>
+                    <p>Choose the vehicle you will drive.</p>
+                  </div>
+                </header>
+                <div className="vehicle-picker" role="radiogroup" aria-label="Vehicle type" data-field="vehicleType">
+                  {VEHICLES.map((vehicle) => (
+                    <button
+                      key={vehicle.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={form.vehicleType === vehicle.value}
+                      className={form.vehicleType === vehicle.value ? "active" : ""}
+                      onClick={() => setForm({ ...form, vehicleType: vehicle.value })}
+                    >
+                      <strong>{vehicle.label}</strong>
+                      <small>{vehicle.hint}</small>
+                    </button>
+                  ))}
+                </div>
+                <div className="apply-grid">
+                  {text("vehicleNumber", "Vehicle number", { placeholder: "MP09 AB 1234" })}
+                  {text("licenseNumber", "Licence number", { placeholder: "e.g. MP0920200012345" })}
+                  {text("aadharNumber", "Aadhar number", { inputMode: "numeric", placeholder: "12-digit Aadhar number", maxLength: 12 })}
+                  {text("experienceYears", "Years of experience", { inputMode: "numeric", placeholder: "0", maxLength: 2 })}
+                </div>
+              </section>
+
+              <section className="apply-card">
+                <header>
+                  <span>3</span>
+                  <div>
+                    <h2>Documents</h2>
+                    <p>Photo or PDF, up to 3 MB each. Fields marked * are required.</p>
+                  </div>
+                </header>
+                <div className="upload-grid">
+                  {DOCUMENTS.map(([key, label, required]) => {
+                    const done = Boolean(form.documents[key]);
+                    return (
+                      <label className={`upload-card${done ? " done" : ""}${errors[key] ? " has-error" : ""}`} key={key} data-field={key}>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                          disabled={uploading[key]}
+                          onChange={(e) => uploadDocument(key, e.target.files?.[0])}
+                        />
+                        <span className="upload-icon" aria-hidden="true">
+                          {done ? "✓" : "+"}
+                        </span>
+                        <span className="upload-text">
+                          <strong>
+                            {label}
+                            {required ? " *" : ""}
+                          </strong>
+                          <small className={errors[key] ? "field-error" : ""} role={errors[key] ? "alert" : undefined}>
+                            {errors[key] || (uploading[key] ? "Uploading..." : done ? `Uploaded: ${uploadNames[key] || "file"}` : required ? "Tap to upload" : "Optional")}
+                          </small>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="helper-text">
+                  Your documents are stored privately and only our verification team can open them. See our <Link to="/privacy">Privacy Policy</Link>.
+                </p>
+              </section>
+
+              <section className="apply-card">
+                <header>
+                  <span>4</span>
+                  <div>
+                    <h2>Create your login</h2>
+                    <p>You will sign in with your mobile number and this password once approved.</p>
+                  </div>
+                </header>
+                <label className={`field${errors.password ? " has-error" : ""}`} data-field="password">
+                  <span>Login password</span>
+                  <div className="password-box">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      placeholder="At least 8 characters"
+                      autoComplete="new-password"
+                      value={form.password}
+                      aria-invalid={Boolean(errors.password)}
+                      onChange={(e) => {
+                        setForm({ ...form, password: e.target.value });
+                        setError("password", "");
+                      }}
+                      onBlur={() => blur("password")}
+                    />
+                    <button type="button" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? "Hide password" : "Show password"}>
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  {errors.password ? <small className="field-error" role="alert">{errors.password}</small> : null}
+                </label>
+              </section>
+
+              <button className="primary-button apply-submit" type="submit" disabled={loading || Object.values(uploading).some(Boolean)}>
+                {loading ? "Submitting..." : "Submit application"}
+              </button>
+            </form>
+          </div>
+        </div>
       </main>
     </WebsiteShell>
   );

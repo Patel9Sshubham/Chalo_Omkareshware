@@ -109,6 +109,38 @@ function ListingField({ label, children, wide = false, help }) {
   );
 }
 
+
+const NAV_ICONS = {
+  "/dashboard": "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10",
+  "/bookings": "M4 7h16M4 12h16M4 17h10",
+  "/tables": "M4 10h16M6 10v9M18 10v9M3 10l2-5h14l2 5",
+  "/payments": "M3 7h18v10H3zM3 11h18M7 15h3",
+  "/pricing": "M12 3v18M16 7.5c0-1.7-1.8-3-4-3s-4 1.3-4 3 1.8 2.6 4 3 4 1.3 4 3-1.8 3-4 3-4-1.3-4-3",
+  "/users": "M16 19v-1a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v1M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M20 19v-1a3 3 0 0 0-2-2.8",
+  "/drivers": "M5 16l1.5-5h11L19 16M5 16h14v3H5zM8 19v1.5M16 19v1.5M7 12.5h10",
+  "/applications": "M7 3h8l4 4v14H7zM15 3v4h4M10 12h6M10 16h6",
+  "/tickets": "M4 6h16v10H9l-5 4zM8 10h8",
+  "/listings": "M4 5h16v4H4zM4 11h16v4H4zM4 17h16v2H4z",
+  "/messages": "M3 6h18v12H3zM3 7l9 7 9-7",
+  "/settings": "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.7a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.7a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2"
+};
+
+const NAV_GROUPS = [
+  { title: "Overview", items: [["/dashboard", "Dashboard"]] },
+  { title: "Rides and money", items: [["/bookings", "Bookings"], ["/tables", "Table Bookings"], ["/payments", "Payments"], ["/pricing", "Price Management"]] },
+  { title: "People", items: [["/users", "Users"], ["/drivers", "Drivers"], ["/applications", "Business Applications"], ["/tickets", "Support Tickets"]] },
+  { title: "Content", items: [["/listings", "Listings"]] },
+  { title: "System", items: [["/messages", "Message Outbox"], ["/settings", "Settings"]] }
+];
+
+function NavIcon({ path }) {
+  return (
+    <svg className="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}
+
 function Shell({ children }) {
   const { user, logout } = useAdminAuth();
   const navigate = useNavigate();
@@ -162,10 +194,16 @@ function Shell({ children }) {
           </>
         ) : null}
         <nav className="side-nav">
-          {Object.entries(pageTitleMap).map(([path, label]) => (
-            <NavLink key={path} to={path} className={({ isActive }) => (isActive ? "active" : undefined)}>
-              {label}
-            </NavLink>
+          {NAV_GROUPS.map((group) => (
+            <div className="side-group" key={group.title}>
+              <span className="side-group-title">{group.title}</span>
+              {group.items.map(([path, label]) => (
+                <NavLink key={path} to={path} className={({ isActive }) => (isActive ? "active" : undefined)}>
+                  <NavIcon path={NAV_ICONS[path]} />
+                  {label}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         {user ? (
@@ -226,17 +264,36 @@ function LoginPage() {
 
   return (
     <div className="login-screen">
+      <div className="login-art" aria-hidden="true">
+        <div className="login-art-inner">
+          <div className="brand-mark">CO</div>
+          <h2>Chalo Omkareshwar</h2>
+          <p>One place to run rides, drivers, bookings, listings and payments for Omkareshwar.</p>
+          <ul>
+            <li>Approve drivers and business listings</li>
+            <li>Control fares, commission and payments</li>
+            <li>Answer support tickets and see every booking</li>
+          </ul>
+        </div>
+      </div>
       <form className="login-card" onSubmit={submit}>
         <span className="eyebrow">Secure access</span>
         <h2>Admin login</h2>
-        <p>Manage users, drivers, bookings and platform content.</p>
-        <input placeholder="Admin email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-        <input
-          type="password"
-          placeholder="Password"
-          value={form.password}
-          onChange={(e) => setForm({ ...form, password: e.target.value })}
-        />
+        <p>Sign in to manage users, drivers, bookings and platform content.</p>
+        <label className="login-field">
+          <span>Admin email</span>
+          <input type="email" autoComplete="username" placeholder="admin@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+        </label>
+        <label className="login-field">
+          <span>Password</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            placeholder="Your password"
+            value={form.password}
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
+          />
+        </label>
         <button className="action-button" type="submit" disabled={loading}>
           {loading ? "Signing in..." : "Login"}
         </button>
@@ -1796,54 +1853,95 @@ function DashboardPage({ view = "dashboard" }) {
         </div>
         <div className="table-list">
           {bookings.map((item) => (
-            <article className="list-row" key={item._id}>
-              <div>
-                <strong>
-                    {item.bookingId} | {item.pickup} -&gt; {item.destination}
-                </strong>
-                <p>
-                  {item.vehicleType} | Rs {item.totalAmount} | {String(item.status).replace(/_/g, " ")} | payment {item.paymentChoice === "qr" ? "by QR" : item.paymentChoice} ({item.paymentStatus})
-                </p>
-                {item.paymentReference ? (
-                  <p>
-                    UTR / reference: <strong>{item.paymentReference}</strong>
-                    {item.paymentStatus !== "paid" ? " - verify in your UPI app, then press Payment received" : ""}
-                  </p>
-                ) : null}
-                <span>
-                  {item.user?.name || "Unknown user"} - {item.user?.email || "No email"} - Driver {item.driverName || "not assigned"} - ETA {item.estimatedTimeMinutes} min
+            <article className="booking-admin" key={item._id}>
+              <div className="booking-top">
+                <div className="booking-id">
+                  <strong>{item.bookingId}</strong>
+                  <span>
+                    {item.vehicleType} &middot; Rs {item.totalAmount}
+                  </span>
+                </div>
+                <span className={`status-pill st-${item.status}`}>{String(item.status).replace(/_/g, " ")}</span>
+                <span className={`status-pill pay-${item.paymentStatus}`}>
+                  {item.paymentChoice === "qr" ? "QR" : item.paymentChoice} &middot; {item.paymentStatus}
                 </span>
               </div>
-              <div className="table-actions">
-                {item.paymentStatus !== "paid" && item.status !== "cancelled" ? (
-                  <button className="mini-button" onClick={() => markBookingPaid(item)} type="button">
-                    Payment received
+
+              <div className="route-line-admin">
+                <div>
+                  <small>Pickup</small>
+                  <strong>{item.pickup}</strong>
+                </div>
+                <i aria-hidden="true">&rarr;</i>
+                <div>
+                  <small>Drop</small>
+                  <strong>{item.destination}</strong>
+                </div>
+              </div>
+
+              <dl className="driver-facts">
+                <div>
+                  <dt>Rider</dt>
+                  <dd>{item.user?.name || "Unknown user"}</dd>
+                </div>
+                <div>
+                  <dt>Rider email</dt>
+                  <dd>{item.user?.email || "No email"}</dd>
+                </div>
+                <div>
+                  <dt>Driver</dt>
+                  <dd>{item.driverName || "Not assigned"}</dd>
+                </div>
+                <div>
+                  <dt>ETA</dt>
+                  <dd>{item.estimatedTimeMinutes} min</dd>
+                </div>
+              </dl>
+
+              {item.paymentReference ? (
+                <p className="driver-note info">
+                  UTR / reference: <strong>{item.paymentReference}</strong>
+                  {item.paymentStatus !== "paid" ? " - verify in your UPI app, then press Payment received" : ""}
+                </p>
+              ) : null}
+
+              <div className="driver-actions">
+                <div className="action-group">
+                  <small>Ride steps</small>
+                  <button className="mini-button" onClick={() => updateBooking(item._id, "accepted")} type="button">
+                    Accept
                   </button>
-                ) : null}
-                <button className="mini-button" onClick={() => updateBooking(item._id, "accepted")} type="button">
-                  Accept
-                </button>
-                <button className="mini-button" onClick={() => updateBooking(item._id, "driver_assigned")} type="button">
-                  Assign
-                </button>
-                <button className="mini-button" onClick={() => updateBooking(item._id, "driver_reached")} type="button">
-                  Reached
-                </button>
-                <button className="mini-button" onClick={() => updateBooking(item._id, "ride_started")} type="button">
-                  Start
-                </button>
-                <button className="mini-button" onClick={() => updateBooking(item._id, "ride_completed")} type="button">
-                  Complete
-                </button>
-                <button className="mini-button" onClick={() => updateBooking(item._id, "payment_settled")} type="button">
-                  Settle
-                </button>
-                <button className="mini-button danger" onClick={() => updateBooking(item._id, "cancelled")} type="button">
-                  Cancel
-                </button>
+                  <button className="mini-button" onClick={() => updateBooking(item._id, "driver_assigned")} type="button">
+                    Assign
+                  </button>
+                  <button className="mini-button" onClick={() => updateBooking(item._id, "driver_reached")} type="button">
+                    Reached
+                  </button>
+                  <button className="mini-button" onClick={() => updateBooking(item._id, "ride_started")} type="button">
+                    Start
+                  </button>
+                  <button className="mini-button" onClick={() => updateBooking(item._id, "ride_completed")} type="button">
+                    Complete
+                  </button>
+                </div>
+                <div className="action-group">
+                  <small>Payment</small>
+                  {item.paymentStatus !== "paid" && item.status !== "cancelled" ? (
+                    <button className="mini-button good" onClick={() => markBookingPaid(item)} type="button">
+                      Payment received
+                    </button>
+                  ) : null}
+                  <button className="mini-button good" onClick={() => updateBooking(item._id, "payment_settled")} type="button">
+                    Settle
+                  </button>
+                  <button className="mini-button danger" onClick={() => updateBooking(item._id, "cancelled")} type="button">
+                    Cancel booking
+                  </button>
+                </div>
               </div>
             </article>
           ))}
+          {!bookings.length ? <div className="empty-box">No bookings yet.</div> : null}
         </div>
       </section>
       ) : null}
@@ -2028,101 +2126,128 @@ function DashboardPage({ view = "dashboard" }) {
         </div>
         <div className="table-list">
           {drivers.length ? (
-            drivers.map((item) => (
-              <article className="list-row" key={item._id}>
-                <div>
-                  <strong>{item.name}</strong>
-                  <p>
-                    {item.mobile} | {item.email} | {item.vehicleType} | {item.vehicleNumber}
-                  </p>
-                  <span>
-                    Status: {item.status} | Rating: {item.rating} | Rides: {item.totalRides} | Login password:{" "}
-                    {item.passwordUpdatedAt ? "set" : "not set"} |{" "}
-                    {item.isOnline && item.location?.updatedAt && Date.now() - new Date(item.location.updatedAt).getTime() < 10 * 60 * 1000 ? (
-                      <strong>Online now</strong>
-                    ) : (
-                      "Offline"
-                    )}
-                    {item.location?.updatedAt ? ` (position ${Math.max(0, Math.round((Date.now() - new Date(item.location.updatedAt).getTime()) / 60000))} min ago)` : ""}
-                  </span>
-                </div>
-                <div className="table-actions">
-                  <button className="mini-button" type="button" onClick={() => updateDriver(item._id, "under_review")}>
-                    Review
-                  </button>
-                  <button className="mini-button" type="button" onClick={() => updateDriver(item._id, "approved")}>
-                    Approve
-                  </button>
-                  <button className="mini-button" type="button" onClick={() => updateDriver(item._id, "active")}>
-                    Activate
-                  </button>
-                  <button className="mini-button" type="button" onClick={() => sendDriverPassword(item._id, item.name)}>
-                    Send password
-                  </button>
-                  <button className="mini-button" type="button" onClick={() => setPasswordEditor({ id: item._id, name: item.name, value: "" })}>
-                    Set new password
-                  </button>
-                  <button className="mini-button danger" type="button" onClick={() => setRejecting({ kind: "driver", id: item._id, reason: "" })}>
-                    Reject
-                  </button>
-                </div>
-                {Object.entries(item.documents || {}).some(([, value]) => String(value).startsWith("/api/private-media/")) ? (
-                  <div className="doc-row">
-                    <span>Documents:</span>
-                    {Object.entries(item.documents || {})
-                      .filter(([, value]) => String(value).startsWith("/api/private-media/"))
-                      .map(([key, value]) => (
-                        <button key={key} className="mini-button" type="button" onClick={() => openDriverDocument(value)}>
-                          {{ driverPhoto: "Photo", licenseCopy: "Licence", rcBook: "RC book", aadharCard: "Aadhar", vehiclePhoto: "Vehicle", insuranceCopy: "Insurance" }[key] || key}
-                        </button>
-                      ))}
+            drivers.map((item) => {
+              const online = item.isOnline && item.location?.updatedAt && Date.now() - new Date(item.location.updatedAt).getTime() < 10 * 60 * 1000;
+              const seen = item.location?.updatedAt ? Math.max(0, Math.round((Date.now() - new Date(item.location.updatedAt).getTime()) / 60000)) : null;
+              const docs = Object.entries(item.documents || {}).filter(([, value]) => String(value).startsWith("/api/private-media/"));
+              return (
+                <article className="driver-card" key={item._id}>
+                  <div className="driver-head">
+                    <span className="driver-avatar">{String(item.name || "?").trim().slice(0, 1).toUpperCase()}</span>
+                    <div className="driver-title">
+                      <strong>{item.name}</strong>
+                      <span>
+                        {item.vehicleType} &middot; {item.vehicleNumber}
+                      </span>
+                    </div>
+                    <span className={`status-pill st-${item.status}`}>{String(item.status || "").replace(/_/g, " ")}</span>
+                    <span className={`presence ${online ? "on" : ""}`}>{online ? "Online now" : "Offline"}</span>
                   </div>
-                ) : (
-                  <div className="doc-row">
-                    <span>No documents uploaded.</span>
+
+                  <dl className="driver-facts">
+                    <div>
+                      <dt>Mobile</dt>
+                      <dd>{item.mobile}</dd>
+                    </div>
+                    <div>
+                      <dt>Email</dt>
+                      <dd>{item.email}</dd>
+                    </div>
+                    <div>
+                      <dt>Rides</dt>
+                      <dd>{item.totalRides ?? 0}</dd>
+                    </div>
+                    <div>
+                      <dt>Rating</dt>
+                      <dd>{item.rating ? Number(item.rating).toFixed(1) : "-"}</dd>
+                    </div>
+                    <div>
+                      <dt>Login password</dt>
+                      <dd>{item.passwordUpdatedAt ? "Set" : "Not set"}</dd>
+                    </div>
+                    <div>
+                      <dt>Last position</dt>
+                      <dd>{seen === null ? "-" : `${seen} min ago`}</dd>
+                    </div>
+                  </dl>
+
+                  <div className="driver-actions">
+                    <div className="action-group">
+                      <small>Status</small>
+                      <button className="mini-button" type="button" onClick={() => updateDriver(item._id, "under_review")}>
+                        Review
+                      </button>
+                      <button className="mini-button good" type="button" onClick={() => updateDriver(item._id, "approved")}>
+                        Approve
+                      </button>
+                      <button className="mini-button good" type="button" onClick={() => updateDriver(item._id, "active")}>
+                        Activate
+                      </button>
+                      <button className="mini-button danger" type="button" onClick={() => setRejecting({ kind: "driver", id: item._id, reason: "" })}>
+                        Reject
+                      </button>
+                    </div>
+                    <div className="action-group">
+                      <small>Login</small>
+                      <button className="mini-button" type="button" onClick={() => sendDriverPassword(item._id, item.name)}>
+                        Send password
+                      </button>
+                      <button className="mini-button" type="button" onClick={() => setPasswordEditor({ id: item._id, name: item.name, value: "" })}>
+                        Set new password
+                      </button>
+                    </div>
+                    <div className="action-group">
+                      <small>Documents</small>
+                      {docs.length ? (
+                        docs.map(([key, value]) => (
+                          <button key={key} className="mini-button doc" type="button" onClick={() => openDriverDocument(value)}>
+                            {{ driverPhoto: "Photo", licenseCopy: "Licence", rcBook: "RC book", aadharCard: "Aadhar", vehiclePhoto: "Vehicle", insuranceCopy: "Insurance" }[key] || key}
+                          </button>
+                        ))
+                      ) : (
+                        <em>No documents uploaded</em>
+                      )}
+                    </div>
                   </div>
-                )}
-                {item.status === "rejected" && item.rejectionReason ? (
-                  <div className="doc-row">
-                    <span>Rejected: {item.rejectionReason}</span>
-                  </div>
-                ) : null}
-                {passwordEditor?.id === item._id ? (
-                  <div className="reject-row">
-                    <input
-                      autoFocus
-                      type="text"
-                      autoComplete="off"
-                      placeholder={`New password for ${item.name} (at least 8 characters)`}
-                      value={passwordEditor.value}
-                      onChange={(e) => setPasswordEditor({ ...passwordEditor, value: e.target.value })}
-                    />
-                    <button className="mini-button" type="button" onClick={saveDriverPassword}>
-                      Save password
-                    </button>
-                    <button className="mini-button" type="button" onClick={() => setPasswordEditor(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                ) : null}
-                {rejecting?.kind === "driver" && rejecting.id === item._id ? (
-                  <div className="reject-row">
-                    <input
-                      autoFocus
-                      placeholder="Reason shown to the driver (e.g. licence photo is blurry)"
-                      value={rejecting.reason}
-                      onChange={(e) => setRejecting({ ...rejecting, reason: e.target.value })}
-                    />
-                    <button className="mini-button danger" type="button" onClick={confirmReject}>
-                      Confirm reject
-                    </button>
-                    <button className="mini-button" type="button" onClick={() => setRejecting(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                ) : null}
-              </article>
-            ))
+
+                  {item.status === "rejected" && item.rejectionReason ? <p className="driver-note">Rejected: {item.rejectionReason}</p> : null}
+                  {passwordEditor?.id === item._id ? (
+                    <div className="reject-row">
+                      <input
+                        autoFocus
+                        type="text"
+                        autoComplete="off"
+                        placeholder={`New password for ${item.name} (at least 8 characters)`}
+                        value={passwordEditor.value}
+                        onChange={(e) => setPasswordEditor({ ...passwordEditor, value: e.target.value })}
+                      />
+                      <button className="mini-button good" type="button" onClick={saveDriverPassword}>
+                        Save password
+                      </button>
+                      <button className="mini-button" type="button" onClick={() => setPasswordEditor(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  ) : null}
+                  {rejecting?.kind === "driver" && rejecting.id === item._id ? (
+                    <div className="reject-row">
+                      <input
+                        autoFocus
+                        placeholder="Reason shown to the driver (e.g. licence photo is blurry)"
+                        value={rejecting.reason}
+                        onChange={(e) => setRejecting({ ...rejecting, reason: e.target.value })}
+                      />
+                      <button className="mini-button danger" type="button" onClick={confirmReject}>
+                        Confirm reject
+                      </button>
+                      <button className="mini-button" type="button" onClick={() => setRejecting(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })
           ) : (
             <div className="empty-box">No driver accounts yet.</div>
           )}
