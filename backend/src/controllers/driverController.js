@@ -431,11 +431,21 @@ export async function getDriverDashboard(req, res) {
 
   const percent = await getCommissionPercent();
   const net = (booking) => payoutFor(booking, percent).driverEarning;
+  const now = Date.now();
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const since = (days) => now - days * 24 * 60 * 60 * 1000;
+  const live = bookings.filter((booking) => booking.status !== "cancelled");
+  // Earnings count from the moment a ride was paid, not from when it was booked.
+  const paid = bookings.filter((booking) => booking.paymentStatus === "paid" && booking.paidAt);
+  const earnedSince = (time) => round2(paid.filter((booking) => new Date(booking.paidAt).getTime() >= time).reduce((sum, booking) => sum + net(booking), 0));
   const stats = {
     commissionPercent: percent,
-    todaysEarnings: round2(completedBookings.reduce((sum, booking) => sum + net(booking), 0)),
-    weeklyEarnings: round2(bookings.slice(0, 7).reduce((sum, booking) => sum + net(booking), 0)),
-    monthlyEarnings: round2(bookings.slice(0, 30).reduce((sum, booking) => sum + net(booking), 0)),
+    todaysRides: live.filter((booking) => new Date(booking.createdAt) >= startOfToday).length,
+    past7DaysRides: live.filter((booking) => new Date(booking.createdAt).getTime() >= since(7)).length,
+    todaysEarnings: earnedSince(startOfToday.getTime()),
+    weeklyEarnings: earnedSince(since(7)),
+    monthlyEarnings: earnedSince(since(30)),
     totalEarnings: driver.earnings || 0,
     activeRequests: activeBookings.length,
     completedRides: completedBookings.length,
