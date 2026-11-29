@@ -24,9 +24,25 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, []);
 
+  // The session can end outside this component: the API reports a bad token, or the rider logs out in another tab.
+  useEffect(() => {
+    const ended = () => setUser(null);
+    const onStorage = (event) => {
+      if (event.key !== "chalo-user-token") return;
+      if (!event.newValue) setUser(null);
+    };
+    window.addEventListener("chalo-session-ended", ended);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("chalo-session-ended", ended);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
   const login = async (credentials) => {
     const { data } = await api.post("/auth/login", credentials);
     localStorage.setItem("chalo-user-token", data.token);
+    sessionStorage.removeItem("chalo-session-ended");
     setUser(data.user);
     return data.user;
   };
@@ -43,7 +59,7 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
-  return <AuthContext.Provider value={{ user, loading, login, register, logout, setUser }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, login, register, logout, setUser }}>{loading ? null : children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

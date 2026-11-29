@@ -36,7 +36,7 @@ export function DriverAuthProvider({ children }) {
     setDriver(null);
   };
 
-  return <DriverAuthContext.Provider value={{ driver, loading, login, logout, setDriver }}>{children}</DriverAuthContext.Provider>;
+  return <DriverAuthContext.Provider value={{ driver, loading, login, logout, setDriver }}>{loading ? null : children}</DriverAuthContext.Provider>;
 }
 
 export function useDriverAuth() {

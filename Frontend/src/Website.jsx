@@ -701,7 +701,8 @@ function LegalRoute({ page }) {
 function RideRoute() {
   const { user } = useAuth();
   const { qr } = usePaymentOptions();
-  if (!user) return <Navigate to="/login" replace />;
+  const here = useLocation();
+  if (!user) return <Navigate to="/login" replace state={{ from: here.pathname }} />;
   return (
     <WebsiteShell>
       <RidePage qr={qr} QrPaymentPanel={QrPaymentPanel} />
@@ -2420,9 +2421,27 @@ function AuthPage({ mode }) {
   const [loading, setLoading] = useState(false);
 
   const isLogin = mode === "login";
+  const place = useLocation();
+  // Where the rider was heading before being asked to log in (only same-site paths are honoured).
+  const back = typeof place.state?.from === "string" && place.state.from.startsWith("/") && !place.state.from.startsWith("//") ? place.state.from : "/";
+  const [endedNotice] = useState(() => {
+    try {
+      return sessionStorage.getItem("chalo-session-ended") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    // Shown once: clear the flag after the notice has been rendered (not inside the initializer, which React may run twice).
+    try {
+      sessionStorage.removeItem("chalo-session-ended");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   if (auth.user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={back} replace />;
   }
 
   const onSubmit = async (event) => {
@@ -2435,7 +2454,7 @@ function AuthPage({ mode }) {
       } else {
         await auth.register(form);
       }
-      navigate("/");
+      navigate(back, { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || "Something went wrong.");
     } finally {
@@ -2449,6 +2468,7 @@ function AuthPage({ mode }) {
         <form className="auth-card" onSubmit={onSubmit}>
           <span className="pill">{isLogin ? "Welcome back" : "Create account"}</span>
           <h1>{isLogin ? "Login to continue" : "Register to get started"}</h1>
+          {endedNotice ? <p className="status-line error">Your session ended. Please log in again to continue.</p> : null}
           <p>{isLogin ? "Access your rides, bookings and account." : "Create your traveler profile in one step."}</p>
           {!isLogin ? (
             <input placeholder="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
