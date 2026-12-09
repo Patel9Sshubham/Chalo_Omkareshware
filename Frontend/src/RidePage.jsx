@@ -44,6 +44,7 @@ const hasPoint = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 function useGeolocation() {
   const [me, setMe] = useState(null);
   const [state, setState] = useState("idle"); // idle | asking | granted | denied | unavailable | unsupported
+  const [reason, setReason] = useState("");
   const watchRef = useRef(null);
   const meRef = useRef(null);
 
@@ -78,6 +79,7 @@ function useGeolocation() {
         point = accept(await getOnce({ enableHighAccuracy: false, timeout: 20000, maximumAge: 300000 }));
       } catch (second) {
         setState(second?.code === 1 ? "denied" : "unavailable");
+        setReason(second?.code === 3 ? "The device took too long to answer (timeout)." : second?.code === 2 ? "The device could not work out a position (Windows/phone location service is off or has no signal)." : second?.message || "");
         return null;
       }
     }
@@ -97,7 +99,7 @@ function useGeolocation() {
     };
   }, [start]);
 
-  return { me, state, start };
+  return { me, state, reason, start };
 }
 
 // ---------------------------------------------------------------- map
@@ -679,7 +681,7 @@ export default function RidePage({ qr, QrPaymentPanel }) {
         setMessage(
           geo.state === "denied"
             ? "Location is blocked for this site. Click the location/lock icon in the address bar, choose Allow, then tap the button again."
-            : "Could not get your location. Check that device location is on, then tap the button again."
+            : `Could not get your location. ${geo.reason || ""} Turn on device location (Windows: Settings > Privacy > Location), then tap the button again.`
         );
         return;
       }
@@ -764,6 +766,8 @@ export default function RidePage({ qr, QrPaymentPanel }) {
               <p>
                 {geo.state === "denied"
                   ? "Location is blocked in your browser. Click the location icon in the address bar, choose Allow, then press the button."
+                  : geo.state === "unavailable"
+                  ? `Your browser is allowed to use location, but the device did not give one. ${geo.reason}`
                   : "We use your location to find your pickup point, show nearby captains and let your captain find you."}
               </p>
             </div>
