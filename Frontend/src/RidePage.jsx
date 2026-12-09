@@ -43,25 +43,52 @@ const hasPoint = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 
 function useGeolocation() {
   const [me, setMe] = useState(null);
-  const [state, setState] = useState("idle"); // idle | asking | granted | denied | unsupported
+  const [state, setState] = useState("idle"); // idle | asking | granted | denied | unavailable | unsupported
   const watchRef = useRef(null);
+  const meRef = useRef(null);
 
-  const start = useCallback(() => {
+  const accept = useCallback((position) => {
+    const point = { lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy };
+    meRef.current = point;
+    setMe(point);
+    setState("granted");
+    return point;
+  }, []);
+
+  const getOnce = (options) =>
+    new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, options));
+
+  // Asks for one position (precise first, then a coarse network fix, which is what laptops give),
+  // then keeps watching. Resolves with the point, or null when it could not be found.
+  const start = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setState("unsupported");
-      return;
+      return null;
     }
     setState("asking");
+    let point = null;
+    try {
+      point = accept(await getOnce({ enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }));
+    } catch (first) {
+      if (first?.code === 1) {
+        setState("denied");
+        return null;
+      }
+      try {
+        point = accept(await getOnce({ enableHighAccuracy: false, timeout: 20000, maximumAge: 300000 }));
+      } catch (second) {
+        setState(second?.code === 1 ? "denied" : "unavailable");
+        return null;
+      }
+    }
     if (watchRef.current != null) navigator.geolocation.clearWatch(watchRef.current);
     watchRef.current = navigator.geolocation.watchPosition(
-      (position) => {
-        setState("granted");
-        setMe({ lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy });
-      },
-      () => setState("denied"),
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+      (position) => accept(position),
+      () => { /* keep the last good position */ },
+      { enableHighAccuracy: false, maximumAge: 15000, timeout: 30000 }
     );
-  }, []);
+    return point;
+  }, [accept]);
 
   useEffect(() => {
     start();
@@ -644,20 +671,28 @@ export default function RidePage({ qr, QrPaymentPanel }) {
 
   const usePickupHere = async () => {
     pickupTouched.current = true;
-    if (!hasPoint(me)) {
-      geo.start(); // asks for the location permission again
-      setMessage("Allow location access in your browser, then tap the button again.");
-      return;
+    let point = hasPoint(me) ? me : null;
+    if (!point) {
+      setMessage("Finding your location...");
+      point = await geo.start();
+      if (!hasPoint(point)) {
+        setMessage(
+          geo.state === "denied"
+            ? "Location is blocked for this site. Click the location/lock icon in the address bar, choose Allow, then tap the button again."
+            : "Could not get your location. Check that device location is on, then tap the button again."
+        );
+        return;
+      }
     }
     setMessage("");
     let label = "My current location";
     try {
-      const { data } = await api.get("/places/reverse", { params: { lat: me.lat, lng: me.lng } });
+      const { data } = await api.get("/places/reverse", { params: { lat: point.lat, lng: point.lng } });
       label = data.label || label;
     } catch {
       /* keep the default label */
     }
-    setPickup({ label, lat: me.lat, lng: me.lng, recenter: Date.now() });
+    setPickup({ label, lat: point.lat, lng: point.lng, recenter: Date.now() });
   };
 
   const submitRating = async (skip = false) => {
@@ -722,13 +757,17 @@ export default function RidePage({ qr, QrPaymentPanel }) {
       />
 
       <section className="ride-sheet">
-        {geo.state === "denied" || geo.state === "unsupported" ? (
+        {["denied", "unavailable", "unsupported"].includes(geo.state) ? (
           <div className="loc-banner">
             <div>
               <b>Turn on location</b>
-              <p>We use your location to find your pickup point, show nearby captains and let your captain find you.</p>
+              <p>
+                {geo.state === "denied"
+                  ? "Location is blocked in your browser. Click the location icon in the address bar, choose Allow, then press the button."
+                  : "We use your location to find your pickup point, show nearby captains and let your captain find you."}
+              </p>
             </div>
-            <button type="button" className="primary-button" onClick={geo.start}>Turn on location</button>
+            <button type="button" className="primary-button" onClick={() => geo.start()}>Turn on location</button>
           </div>
         ) : null}
         {message ? <p className="status-line error">{message}</p> : null}
